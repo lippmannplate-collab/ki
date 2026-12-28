@@ -1,0 +1,224 @@
+package org.petero.droidfish;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Pair;
+import android.widget.Toast;
+import org.petero.droidfish.engine.EngineUtil;
+import org.petero.droidfish.gamelogic.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** GPL-3.0-or-later. Explicit offline review of the selected game line. */
+final class MentorGameReview {
+    private static final String[] NETS={"nn-b1a57edbea57.nnue","nn-baff1ede1f90.nnue"};
+    private static final int MAX_MOVES=60, MIN_DEPTH=8;
+    private static final AtomicBoolean ACTIVE=new AtomicBoolean();
+    private static final String PREF="mentor_game_review_v1";
+
+    static void show(Activity a, Pair<Position,ArrayList<Move>> history, boolean defaultWhite) {
+        if(ACTIVE.get()){Toast.makeText(a,"Rozbor již probíhá.",Toast.LENGTH_SHORT).show();return;}
+        if(history.second.isEmpty()){Toast.makeText(a,"Přejdi na konec partie s alespoň jedním tahem.",Toast.LENGTH_LONG).show();return;}
+        String[] sides={"Bílé tahy","Černé tahy"};
+        final boolean[] white={defaultWhite};
+        new AlertDialog.Builder(a).setTitle("Rozbor vlastní partie")
+          .setMessage("Offline Stockfish 16.1, plná síla. Vyhodnotí až 60 tahů vybrané strany od začátku aktuální větve do zobrazené pozice. Používej po dokončení partie.")
+          .setSingleChoiceItems(sides,defaultWhite?0:1,(d,w)->white[0]=w==0)
+          .setNegativeButton("Zrušit",null).setPositiveButton("Rozebrat",(d,w)->start(a,history,white[0])).show();
+    }
+
+    private static void start(Activity a, Pair<Position,ArrayList<Move>> history, boolean white){
+        if(!ACTIVE.compareAndSet(false,true))return;
+        AtomicBoolean cancel=new AtomicBoolean();
+        AlertDialog progress=new AlertDialog.Builder(a).setTitle("Stockfish – rozbor")
+            .setMessage("Příprava enginu…").setNegativeButton("Zastavit",(d,w)->cancel.set(true)).create();
+        progress.setOnCancelListener(d->cancel.set(true));
+        progress.show();
+        new Thread(()->{
+            String result=null; String error=null;
+            try(Engine sf=new Engine(a.getApplicationContext(),cancel)){
+                Position pos=new Position(history.first);
+                String root=TextIO.toFEN(pos), prefix="";
+                ArrayList<String> details=new ArrayList<>();
+                int examined=0, measured=0, totalLoss=0, inaccurate=0, mistakes=0, blunders=0, mates=0;
+                for(Move m:history.second){
+                    if(cancel.get()||examined>=MAX_MOVES)break;
+                    String actual=TextIO.moveToUCIString(m);
+                    if(pos.whiteMove==white){
+                        examined++;
+                        final int n=examined;
+                        a.runOnUiThread(()->{if(progress.isShowing())progress.setMessage("Hodnocení tahu "+n+" (nejvýše "+MAX_MOVES+")…");});
+                        String position="position fen "+root+(prefix.isEmpty()?"":" moves"+prefix);
+                        String san=TextIO.moveToString(pos,m,false,false);
+                        String label=pos.fullMoveCounter+(white?". ":"... ")+san;
+                        Search best=sf.search(position,null);
+                        if(cancel.get())break;
+                        if(actual.equals(best.bestMove)){
+                            if(best.deepest()>=MIN_DEPTH)measured++;
+                            else details.add(label+": nedostatečná hloubka.");
+                        }else{
+                            Search played=sf.search(position,actual);
+                            if(cancel.get())break;
+                            Comparison c=compare(best,played);
+                            if(c==null){details.add(label+": nesrovnatelné skóre (hloubka/meze).");}
+                            else if(c.mateChange){mates++;details.add(label+": změna matové situace; nejlepší "+best.bestMove+" (d"+c.depth+").");}
+                            else if(c.centipawns>=0){
+                                measured++;totalLoss+=c.centipawns;
+                                if(c.centipawns>=200)blunders++;
+                                else if(c.centipawns>=100)mistakes++;
+                                else if(c.centipawns>=50)inaccurate++;
+                                if(c.centipawns>=50)details.add(label+": −"+String.format(Locale.US,"%.2f",c.centipawns/100.0)+"; alternativa "+best.bestMove+" (d"+c.depth+").");
+                            }
+                        }
+                    }
+                    pos.makeMove(m,new UndoInfo());prefix+=" "+actual;
+                }
+                if(!cancel.get()){
+                    StringBuilder b=new StringBuilder("Strana: "+(white?"bílá":"černá")+"\nPrověřeno: "+examined+"; srovnatelných CP: "+measured+"\n");
+                    b.append("Průměrná ztráta CP: ").append(measured==0?"—":String.format(Locale.US,"%.1f",totalLoss/(double)measured)).append("\n");
+                    b.append("Nepřesnosti 50–99 CP: ").append(inaccurate).append("\nChyby 100–199 CP: ").append(mistakes).append("\nHrubé chyby 200+ CP: ").append(blunders).append("\nZměny matové situace: ").append(mates).append("\n\n");
+                    for(String line:details)b.append(line).append('\n');
+                    b.append("\nOrientační hodnocení při omezeném propočtu. Nejde o Elo ani určení strategické příčiny.");
+                    result=b.toString();
+                    // Store one record per exact reviewed line + side. Repeating the same line replaces it.
+                    String key=UUID.nameUUIDFromBytes((root+"|"+prefix+"|"+white).getBytes("UTF-8")).toString();
+                    SharedPreferences p=a.getApplicationContext().getSharedPreferences(PREF,Context.MODE_PRIVATE);
+                    p.edit().putString("last",result).putString("lastKey",key).putString("review_"+key,result).apply();
+                }
+            }catch(Exception e){if(!cancel.get())error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
+            finally{ACTIVE.set(false);}
+            final String output=result, failure=error;
+            a.runOnUiThread(()->{
+                if(a.isFinishing()||cancel.get())return;
+                progress.dismiss();
+                if(output!=null)new AlertDialog.Builder(a).setTitle("Diagnostika partie").setMessage(output).setPositiveButton("Zavřít",null).show();
+                else new AlertDialog.Builder(a).setTitle("Rozbor nedokončen").setMessage(failure==null?"Bez výsledku.":failure).setPositiveButton("OK",null).show();
+            });
+        },"mentor-review").start();
+    }
+    static void profile(Activity a){
+        SharedPreferences p=a.getSharedPreferences(PREF,Context.MODE_PRIVATE);
+        int n=0;for(String k:p.getAll().keySet())if(k.startsWith("review_"))n++;
+        String last=p.getString("last","Zatím žádný dokončený rozbor.");
+        new AlertDialog.Builder(a).setTitle("Diagnostický profil – "+n+" rozborů")
+            .setMessage(last).setPositiveButton("Zavřít",null).show();
+    }
+
+    static final class Score {
+        final boolean mate; final int value;
+        Score(boolean mate,int value){this.mate=mate;this.value=value;}
+    }
+    static final class Search {
+        final TreeMap<Integer,Score> scores=new TreeMap<>();
+        String bestMove="";
+        int deepest(){return scores.isEmpty()?0:scores.lastKey();}
+        void add(String line){
+            if(!line.startsWith("info ")||line.contains(" lowerbound")||line.contains(" upperbound"))return;
+            String[] t=line.split(" +");
+            int d=0;Score s=null;
+            try{
+                for(int i=1;i<t.length;i++){
+                    if(t[i].equals("depth")&&i+1<t.length)d=Integer.parseInt(t[++i]);
+                    else if(t[i].equals("score")&&i+2<t.length){
+                        String type=t[++i];int v=Integer.parseInt(t[++i]);
+                        if(type.equals("cp")||type.equals("mate"))s=new Score(type.equals("mate"),v);
+                    }else if(t[i].equals("pv"))break;
+                }
+                if(d>0&&s!=null)scores.put(d,s);
+            }catch(NumberFormatException ignored){}
+        }
+    }
+    static final class Comparison{
+        final int depth,centipawns;final boolean mateChange;
+        Comparison(int d,int cp,boolean m){depth=d;centipawns=cp;mateChange=m;}
+    }
+    static Comparison compare(Search best,Search played){
+        for(int d:best.scores.descendingKeySet()){
+            if(d<MIN_DEPTH)break;
+            Score a=best.scores.get(d),b=played.scores.get(d);
+            if(b==null)continue;
+            if(a.mate||b.mate){
+                boolean changed=a.mate!=b.mate||(a.mate&&b.mate&&Integer.signum(a.value)!=Integer.signum(b.value));
+                return changed?new Comparison(d,-1,true):null;
+            }
+            return new Comparison(d,Math.max(0,Math.min(100000,a.value-b.value)),false);
+        }
+        return null;
+    }
+
+    private static final class Engine implements Closeable {
+        private final AtomicBoolean cancel;
+        private final LinkedBlockingQueue<String> lines=new LinkedBlockingQueue<>(4096);
+        private final Process process;
+        private final BufferedWriter writer;
+        private final Thread reader;
+        Engine(Context context,AtomicBoolean cancel)throws Exception{
+            this.cancel=cancel;
+            File dir=new File(context.getFilesDir(),"mentor-review-engine");
+            if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Nelze založit adresář enginu.");
+            File exe=new File(dir,"stockfish");
+            copy(context,EngineUtil.internalStockFishName(),exe);
+            if(!exe.setExecutable(true,true))throw new IOException("Stockfish nelze spustit.");
+            for(String net:NETS)copy(context,net,new File(dir,net));
+            process=new ProcessBuilder(exe.getAbsolutePath()).directory(dir).redirectErrorStream(true).start();
+            writer=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),"UTF-8"));
+            reader=new Thread(()->{
+                try(BufferedReader br=new BufferedReader(new InputStreamReader(process.getInputStream(),"UTF-8"))){
+                    String line;while((line=br.readLine())!=null)lines.put(line);
+                }catch(Exception ignored){}finally{lines.offer("__EOF__");}
+            },"mentor-uci-reader");reader.setDaemon(true);reader.start();
+            try{
+                send("uci");await("uciok",20000);
+                send("setoption name Threads value 1");send("setoption name Hash value 32");
+                send("setoption name MultiPV value 1");send("setoption name Skill Level value 20");
+                send("setoption name UCI_LimitStrength value false");
+                send("setoption name EvalFile value "+new File(dir,NETS[0]).getAbsolutePath());
+                send("setoption name EvalFileSmall value "+new File(dir,NETS[1]).getAbsolutePath());
+                send("isready");await("readyok",30000);
+            }catch(Exception e){close();throw e;}
+        }
+        static void copy(Context c,String asset,File dest)throws IOException{
+            // Always refresh to match the currently installed APK, never share with the playing engine.
+            File tmp=new File(dest.getParentFile(),dest.getName()+".tmp");
+            try(InputStream in=c.getAssets().open(asset);OutputStream out=new FileOutputStream(tmp)){
+                byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            }
+            if(dest.exists()&&!dest.delete())throw new IOException("Nelze obnovit "+dest.getName());
+            if(!tmp.renameTo(dest))throw new IOException("Nelze zapsat "+dest.getName());
+        }
+        void send(String s)throws IOException{writer.write(s);writer.newLine();writer.flush();}
+        String next(long deadline)throws Exception{
+            while(android.os.SystemClock.elapsedRealtime()<deadline){
+                if(cancel.get())throw new InterruptedException("Rozbor zrušen.");
+                String s=lines.poll(200,TimeUnit.MILLISECONDS);
+                if("__EOF__".equals(s))throw new IOException("Stockfish ukončen.");
+                if(s!=null)return s;
+            }
+            throw new IOException("Stockfish neodpověděl v limitu.");
+        }
+        void await(String expected,long ms)throws Exception{
+            long deadline=android.os.SystemClock.elapsedRealtime()+ms;
+            while(!next(deadline).equals(expected)){}
+        }
+        Search search(String position,String actual)throws Exception{
+            // Clear previous search history so the two searches have similar conditions.
+            send("ucinewgame");send("isready");await("readyok",10000);
+            send(position);send("go depth 12 movetime 1500"+(actual==null?"":" searchmoves "+actual));
+            Search result=new Search();long deadline=android.os.SystemClock.elapsedRealtime()+12000;
+            for(;;){
+                String s=next(deadline);
+                if(s.startsWith("bestmove ")){result.bestMove=s.split(" +")[1];return result;}
+                result.add(s);
+            }
+        }
+        @Override public void close(){
+            try{send("quit");}catch(IOException ignored){}
+            process.destroy();reader.interrupt();
+            try{writer.close();}catch(IOException ignored){}
+        }
+    }
+}
