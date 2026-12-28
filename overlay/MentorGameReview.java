@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class MentorGameReview {
     private static final String[] NETS={"nn-b1a57edbea57.nnue","nn-baff1ede1f90.nnue"};
     private static final int MAX_MOVES=60, MIN_DEPTH=8;
-    private static final AtomicBoolean ACTIVE=new AtomicBoolean();
+    static final AtomicBoolean ACTIVE=new AtomicBoolean();
     private static final String PREF="mentor_game_review_v1";
 
     static void show(Activity a, Pair<Position,ArrayList<Move>> history, boolean defaultWhite) {
@@ -43,6 +43,7 @@ final class MentorGameReview {
                 Position pos=new Position(history.first);
                 String root=TextIO.toFEN(pos), prefix="";
                 ArrayList<String> details=new ArrayList<>();
+                ArrayList<MentorPersonalStudy.Card> cards=new ArrayList<>();
                 int examined=0, measured=0, totalLoss=0, inaccurate=0, mistakes=0, blunders=0, mates=0;
                 for(Move m:history.second){
                     if(cancel.get()||examined>=MAX_MOVES)break;
@@ -63,6 +64,15 @@ final class MentorGameReview {
                             Search played=sf.search(position,actual);
                             if(cancel.get())break;
                             Comparison c=compare(best,played);
+                            if(c!=null && actual.equals(played.moves.get(c.depth)) &&
+                               (c.centipawns>=100 || (c.mateChange && MentorPersonalStudy.verdict(best.scores.get(c.depth),played.scores.get(c.depth))==0))) {
+                                String alternative=best.moves.get(c.depth);
+                                if(alternative!=null&&!actual.equals(alternative)){
+                                    String cardId=UUID.nameUUIDFromBytes((position+"|"+actual).getBytes("UTF-8")).toString();
+                                    String evidence="Původní rozbor d"+c.depth+": "+MentorPersonalStudy.score(best.scores.get(c.depth))+" vs "+MentorPersonalStudy.score(played.scores.get(c.depth))+" (strana na tahu)";
+                                    cards.add(new MentorPersonalStudy.Card(cardId,TextIO.toFEN(pos),position,label,actual,alternative,played.pvs.get(c.depth),best.pvs.get(c.depth),evidence));
+                                }
+                            }
                             if(c==null){details.add(label+": nesrovnatelné skóre (hloubka/meze).");}
                             else if(c.mateChange){mates++;details.add(label+": změna matové situace; nejlepší "+best.moves.get(c.depth)+" (d"+c.depth+").");}
                             else if(c.centipawns>=0){
@@ -70,7 +80,7 @@ final class MentorGameReview {
                                 if(c.centipawns>=200)blunders++;
                                 else if(c.centipawns>=100)mistakes++;
                                 else if(c.centipawns>=50)inaccurate++;
-                                if(c.centipawns>=50)details.add(label+": −"+String.format(Locale.US,"%.2f",c.centipawns/100.0)+"; alternativa "+best.bestMove+" (d"+c.depth+").");
+                                if(c.centipawns>=50)details.add(label+": −"+String.format(Locale.US,"%.2f",c.centipawns/100.0)+"; alternativa "+best.moves.get(c.depth)+" (d"+c.depth+").");
                             }
                         }
                     }
@@ -82,6 +92,8 @@ final class MentorGameReview {
                     b.append("Nepřesnosti 50–99 CP: ").append(inaccurate).append("\nChyby 100–199 CP: ").append(mistakes).append("\nHrubé chyby 200+ CP: ").append(blunders).append("\nZměny matové situace: ").append(mates).append("\n\n");
                     for(String line:details)b.append(line).append('\n');
                     b.append("\nOrientační hodnocení při omezeném propočtu. Nejde o Elo ani určení strategické příčiny.");
+                    MentorPersonalStudy.save(a.getApplicationContext(),cards);
+                    b.append("\nKritické pozice byly předány do osobního tréninku (nejvýše 300 různých cvičení).");
                     result=b.toString();
                     // Store one record per exact reviewed line + side. Repeating the same line replaces it.
                     String key=UUID.nameUUIDFromBytes((root+"|"+prefix+"|"+white).getBytes("UTF-8")).toString();
@@ -114,21 +126,22 @@ final class MentorGameReview {
     static final class Search {
         final TreeMap<Integer,Score> scores=new TreeMap<>();
         final TreeMap<Integer,String> moves=new TreeMap<>();
+        final TreeMap<Integer,String> pvs=new TreeMap<>();
         String bestMove="";
         int deepest(){return scores.isEmpty()?0:scores.lastKey();}
         void add(String line){
             if(!line.startsWith("info ")||line.contains(" lowerbound")||line.contains(" upperbound"))return;
             String[] t=line.split(" +");
-            int d=0;Score s=null;String pv="";
+            int d=0;Score s=null;String pv="", linePv="";
             try{
                 for(int i=1;i<t.length;i++){
                     if(t[i].equals("depth")&&i+1<t.length)d=Integer.parseInt(t[++i]);
                     else if(t[i].equals("score")&&i+2<t.length){
                         String type=t[++i];int v=Integer.parseInt(t[++i]);
                         if(type.equals("cp")||type.equals("mate"))s=new Score(type.equals("mate"),v);
-                    }else if(t[i].equals("pv")){if(i+1<t.length)pv=t[i+1];break;}
+                    }else if(t[i].equals("pv")){if(i+1<t.length){pv=t[i+1];StringBuilder full=new StringBuilder();for(int k=i+1;k<t.length&&k<=i+8;k++){if(full.length()>0)full.append(" ");full.append(t[k]);}linePv=full.toString();}break;}
                 }
-                if(d>0&&s!=null&&!pv.isEmpty()){scores.put(d,s);moves.put(d,pv);}
+                if(d>0&&s!=null&&!pv.isEmpty()){scores.put(d,s);moves.put(d,pv);pvs.put(d,linePv);}
             }catch(NumberFormatException ignored){}
         }
     }
@@ -150,7 +163,7 @@ final class MentorGameReview {
         return null;
     }
 
-    private static final class Engine implements Closeable {
+    static final class Engine implements Closeable {
         private final AtomicBoolean cancel;
         private final LinkedBlockingQueue<String> lines=new LinkedBlockingQueue<>(4096);
         private final Process process;
