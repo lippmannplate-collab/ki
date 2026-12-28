@@ -173,8 +173,7 @@ final class MentorLongitudinalProfile {
         Stats[] stats=aggregate(records);int target=priority(stats);
         String report=describe(records,legacy,MentorPersonalStudy.prefs(a));
         AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Dlouhodobý diagnostický profil").setMessage(report).setNegativeButton("Zavřít",null);
-        b.setPositiveButton("Rozebrat s AI učitelem",(d,w)->ChessMentor.preview(a,
-            "Jsi český individuální šachový učitel. Z tohoto agregovaného profilu navrhni 3 konkrétní kroky výuky. Odděl pozorování od hypotéz o strategii a taktice. Nepřisuzuj příčiny bez konkrétních pozic; vyžádej si je. Zohledni velikost vzorku.\n\n"+report,true));
+        b.setPositiveButton("Zahájit výukový dialog",(d,w)->MentorDialogue.start(a,"Lekce podle diagnostického profilu",report));
         if(target>=0)b.setNeutralButton("Procvičit doporučenou fázi",(d,w)->MentorPersonalStudy.showPhase(a,target));
         b.show();
     }
