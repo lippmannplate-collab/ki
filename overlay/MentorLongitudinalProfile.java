@@ -173,7 +173,7 @@ final class MentorLongitudinalProfile {
         Stats[] stats=aggregate(records);int target=priority(stats);
         String report=describe(records,legacy,MentorPersonalStudy.prefs(a));
         AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Dlouhodobý diagnostický profil").setMessage(report).setNegativeButton("Zavřít",null);
-        b.setPositiveButton("Zahájit výukový dialog",(d,w)->MentorDialogue.start(a,"Lekce podle diagnostického profilu",report));
+        b.setPositiveButton("Zahájit výukový dialog",(d,w)->MentorSessionCoach.start(a,"Lekce podle diagnostického profilu",report));
         if(target>=0)b.setNeutralButton("Procvičit doporučenou fázi",(d,w)->MentorPersonalStudy.showPhase(a,target));
         b.show();
     }
