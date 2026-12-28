@@ -13,6 +13,7 @@ def patch(path, before, after):
     path.write_text(s.replace(before,after,1),encoding="utf-8")
 
 shutil.copyfile(overlay/"MentorGameReview.java",java/"MentorGameReview.java")
+shutil.copyfile(overlay/"MentorPersonalStudy.java",java/"MentorPersonalStudy.java")
 patch(java/"gamelogic/DroidChessController.java",
       "    /** Convert current game to PGN format. */",
       """    /** Immutable snapshot of the current variation for offline review. */
@@ -26,17 +27,19 @@ patch(java/"gamelogic/DroidChessController.java",
     /** Convert current game to PGN format. */""")
 patch(java/"ChessMentor.java",
       "Runnable startAnalysis, PositionLoader loader) {",
-      "Runnable startAnalysis, PositionLoader loader, Runnable review, Runnable reviewProfile) {")
+      "Runnable startAnalysis, PositionLoader loader, Runnable review, Runnable reviewProfile, Runnable personalStudy) {")
 # Both exercise and normal menus.
 p=java/"ChessMentor.java"
 s=p.read_text(encoding="utf-8")
 old='"Výuka aktuální pozice", "Můj výukový profil"}'
 assert s.count(old)==2
-p.write_text(s.replace(old,'"Výuka aktuální pozice", "Můj výukový profil", "Rozbor vlastní partie (Stockfish)", "Diagnostický profil"}'),encoding="utf-8")
+p.write_text(s.replace(old,'"Výuka aktuální pozice", "Můj výukový profil", "Rozbor vlastní partie (Stockfish)", "Diagnostický profil", "Moje kritické pozice"}'),encoding="utf-8")
 patch(p,"            else new MentorStudy(activity).dashboard(activity,loader);",
       """            else if(selected==2) new MentorStudy(activity).dashboard(activity,loader);
             else if(selected==3) review.run();
-            else reviewProfile.run();""")
+            else if(selected==4) reviewProfile.run();
+            else personalStudy.run();""")
+patch(p,"    private static void preview(Activity activity,", "    static void preview(Activity activity,")
 patch(java/"DroidFish.java",
       """                } catch (ChessParseError e) {
                     DroidFishApp.toast(getParseErrString(e), Toast.LENGTH_SHORT);
@@ -49,13 +52,15 @@ patch(java/"DroidFish.java",
                 }
             }, () -> MentorGameReview.show(this, ctrl.getMentorReviewHistory(),
                     ctrl.getGameMode().getModeNr() != GameMode.PLAYER_BLACK),
-               () -> MentorGameReview.profile(this));
+               () -> MentorGameReview.profile(this),
+               () -> MentorPersonalStudy.show(this));
             break;
         case NEW_GAME:""")
 gradle=root/"DroidFishApp/build.gradle"
-patch(gradle,"versionCode 104","versionCode 105")
-patch(gradle,'versionName "0.6"','versionName "0.7"')
+patch(gradle,"versionCode 104","versionCode 106")
+patch(gradle,'versionName "0.6"','versionName "0.8"')
 tests=root/"DroidFishApp/src/test/java/org/petero/droidfish"
 tests.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(overlay/"MentorGameReviewTest.java",tests/"MentorGameReviewTest.java")
-print("0.7 native overlay applied")
+shutil.copyfile(overlay/"MentorPersonalStudyTest.java",tests/"MentorPersonalStudyTest.java")
+print("0.8 native overlay applied")
