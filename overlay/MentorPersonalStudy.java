@@ -132,7 +132,7 @@ final class MentorPersonalStudy {
                     result=verdict(bs,ps);
                     String evidence="Hloubka "+depth+", perspektiva strany na tahu.\nTvůj tah "+candidate+": "+score(ps)+"; PV "+played.pvs.get(depth)+"\nReferenční tah "+best.moves.get(depth)+": "+score(bs)+"; PV "+best.pvs.get(depth);
                     output=(result==1?"Přijatelný tah":result==0?"Slabší tah":"Nerozhodný výsledek")+"\n"+evidence+"\n\nPůvodní chyba: "+c.actual+"\n"+c.evidence;
-                    prompt="Jsi český sokratovský šachový učitel. Analyzuj konkrétní pozici z dokončené partie. Odděl prokázanou taktiku od strategické hypotézy. Ptej se na důvod volby, vysvětli princip a nabídni další otázku. FEN: "+c.fen+"\nPůvodní tah "+c.actual+", původní doporučení "+c.best+"\nPůvodní varianty: "+c.playedPv+" / "+c.bestPv+"\n"+evidence;
+                    prompt="Konkrétní kritická pozice z dokončené partie. FEN: "+c.fen+"\nPůvodní tah "+c.actual+", původní doporučení "+c.best+"\nPůvodní varianty UCI: "+c.playedPv+" / "+c.bestPv+"\n"+c.evidence+"\nNový pokus: "+(assisted?"s nápovědou":"samostatně")+"; "+(result==1?"přijatelný":result==0?"slabší":"nerozhodný")+"\n"+evidence;
                 }else output="Nedostatečně srovnatelný propočet. Výsledek se nezapočítá.";
                 if(!cancel.get()&&result>=0){
                     SharedPreferences p=prefs(a.getApplicationContext());
@@ -150,7 +150,7 @@ final class MentorPersonalStudy {
                 if(cancel.get()||a.isFinishing())return;
                 progress.dismiss();
                 AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Výsledek cvičení").setMessage(message).setPositiveButton("Zavřít",null);
-                if(!request.isEmpty())b.setNeutralButton("Rozebrat s AI učitelem",(d,w)->ChessMentor.preview(a,request,true));
+                if(!request.isEmpty())b.setNeutralButton("Zahájit výukový dialog",(d,w)->MentorDialogue.start(a,"Kritická pozice – "+MentorLongitudinalProfile.PHASES[MentorLongitudinalProfile.phase(c.fen)],request));
                 b.show();
             });
         },"mentor-personal-study").start();
