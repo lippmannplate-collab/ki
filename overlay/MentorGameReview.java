@@ -25,8 +25,7 @@ final class MentorGameReview {
         if(history.second.isEmpty()){Toast.makeText(a,"Přejdi na konec partie s alespoň jedním tahem.",Toast.LENGTH_LONG).show();return;}
         String[] sides={"Bílé tahy","Černé tahy"};
         final boolean[] white={defaultWhite};
-        new AlertDialog.Builder(a).setTitle("Rozbor vlastní partie")
-          .setMessage("Offline Stockfish 16.1, plná síla. Vyhodnotí až 60 tahů vybrané strany od začátku aktuální větve do zobrazené pozice. Používej po dokončení partie.")
+        new AlertDialog.Builder(a).setTitle("Rozbor partie po hře – max. 60 tahů strany")
           .setSingleChoiceItems(sides,defaultWhite?0:1,(d,w)->white[0]=w==0)
           .setNegativeButton("Zrušit",null).setPositiveButton("Rozebrat",(d,w)->start(a,history,white[0])).show();
     }
@@ -57,7 +56,7 @@ final class MentorGameReview {
                         String label=pos.fullMoveCounter+(white?". ":"... ")+san;
                         Search best=sf.search(position,null);
                         if(cancel.get())break;
-                        if(actual.equals(best.bestMove)){
+                        if(actual.equals(best.bestMove)&&actual.equals(best.moves.get(best.deepest()))){
                             if(best.deepest()>=MIN_DEPTH)measured++;
                             else details.add(label+": nedostatečná hloubka.");
                         }else{
@@ -65,7 +64,7 @@ final class MentorGameReview {
                             if(cancel.get())break;
                             Comparison c=compare(best,played);
                             if(c==null){details.add(label+": nesrovnatelné skóre (hloubka/meze).");}
-                            else if(c.mateChange){mates++;details.add(label+": změna matové situace; nejlepší "+best.bestMove+" (d"+c.depth+").");}
+                            else if(c.mateChange){mates++;details.add(label+": změna matové situace; nejlepší "+best.moves.get(c.depth)+" (d"+c.depth+").");}
                             else if(c.centipawns>=0){
                                 measured++;totalLoss+=c.centipawns;
                                 if(c.centipawns>=200)blunders++;
@@ -114,21 +113,22 @@ final class MentorGameReview {
     }
     static final class Search {
         final TreeMap<Integer,Score> scores=new TreeMap<>();
+        final TreeMap<Integer,String> moves=new TreeMap<>();
         String bestMove="";
         int deepest(){return scores.isEmpty()?0:scores.lastKey();}
         void add(String line){
             if(!line.startsWith("info ")||line.contains(" lowerbound")||line.contains(" upperbound"))return;
             String[] t=line.split(" +");
-            int d=0;Score s=null;
+            int d=0;Score s=null;String pv="";
             try{
                 for(int i=1;i<t.length;i++){
                     if(t[i].equals("depth")&&i+1<t.length)d=Integer.parseInt(t[++i]);
                     else if(t[i].equals("score")&&i+2<t.length){
                         String type=t[++i];int v=Integer.parseInt(t[++i]);
                         if(type.equals("cp")||type.equals("mate"))s=new Score(type.equals("mate"),v);
-                    }else if(t[i].equals("pv"))break;
+                    }else if(t[i].equals("pv")){if(i+1<t.length)pv=t[i+1];break;}
                 }
-                if(d>0&&s!=null)scores.put(d,s);
+                if(d>0&&s!=null&&!pv.isEmpty()){scores.put(d,s);moves.put(d,pv);}
             }catch(NumberFormatException ignored){}
         }
     }
