@@ -14,6 +14,7 @@ def patch(path, before, after):
 
 shutil.copyfile(overlay/"MentorGameReview.java",java/"MentorGameReview.java")
 shutil.copyfile(overlay/"MentorPersonalStudy.java",java/"MentorPersonalStudy.java")
+shutil.copyfile(overlay/"MentorLongitudinalProfile.java",java/"MentorLongitudinalProfile.java")
 patch(java/"gamelogic/DroidChessController.java",
       "    /** Convert current game to PGN format. */",
       """    /** Immutable snapshot of the current variation for offline review. */
@@ -57,10 +58,10 @@ patch(java/"DroidFish.java",
             break;
         case NEW_GAME:""")
 gradle=root/"DroidFishApp/build.gradle"
-patch(gradle,"versionCode 104","versionCode 106")
-patch(gradle,'versionName "0.6"','versionName "0.8"')
+patch(gradle,"versionCode 104","versionCode 107")
+patch(gradle,'versionName "0.6"','versionName "0.9"')
 tests=root/"DroidFishApp/src/test/java/org/petero/droidfish"
 tests.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(overlay/"MentorGameReviewTest.java",tests/"MentorGameReviewTest.java")
 shutil.copyfile(overlay/"MentorPersonalStudyTest.java",tests/"MentorPersonalStudyTest.java")
-print("0.8 native overlay applied")
+print("0.9 native overlay applied")
