@@ -1,0 +1,59 @@
+name: Build Chess Mentor native APK
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch complete native source
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download source-0.6 --repo "$GITHUB_REPOSITORY" --pattern AI_Chess_Mentor_0.6_GitHub_Actions.zip
+          echo '8bba54195ba3841554b5171fb40507075a798c092ad71c15c51989e28c6f5f76  AI_Chess_Mentor_0.6_GitHub_Actions.zip' | sha256sum -c -
+          mkdir -p source
+          unzip -q AI_Chess_Mentor_0.6_GitHub_Actions.zip -d source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Set up Android SDK
+        shell: bash
+        run: |
+          sdkmanager --install 'platforms;android-28' 'build-tools;30.0.3' 'ndk;21.4.7075529' 'platform-tools'
+      - name: Compile DroidFish and Stockfish
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash gradlew --no-daemon :DroidFishApp:assembleDebug 2>&1 | tee ../build-apk.log
+      - name: Verify native APK and signature
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=DroidFishApp/build/outputs/apk/debug/DroidFishApp-debug.apk
+          "$ANDROID_HOME/build-tools/30.0.3/apksigner" verify --verbose "$APK"
+          python3 mentor-tests/verify_native_apk.py "$APK"
+          mkdir -p ../dist
+          cp "$APK" ../dist/AI_Chess_Mentor_0.6-debug.apk
+      - name: Upload verified APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI_Chess_Mentor_0.6-native-APK
+          path: dist/AI_Chess_Mentor_0.6-debug.apk
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-apk.log
+          if-no-files-found: ignore
