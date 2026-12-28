@@ -68,20 +68,21 @@ final class MentorPersonalStudy {
     static String score(MentorGameReview.Score s){
         return s.mate?"mat "+s.value:String.format(Locale.US,"%+.2f",s.value/100.0);
     }
-    static void show(Activity a){
+    static void show(Activity a){showPhase(a,-1);}
+    static void showPhase(Activity a,int phase){
         SharedPreferences p=prefs(a);ArrayList<Card> cards=new ArrayList<>();
         for(Map.Entry<String,?> entry:p.getAll().entrySet())if(entry.getKey().startsWith("card_")&&entry.getValue() instanceof String){
-            try{Card c=Card.parse((String)entry.getValue());if(entry.getKey().equals("card_"+c.id))cards.add(c);}catch(Exception ignored){}
+            try{Card c=Card.parse((String)entry.getValue());if(entry.getKey().equals("card_"+c.id)&&(phase<0||MentorLongitudinalProfile.phase(c.fen)==phase))cards.add(c);}catch(Exception ignored){}
         }
         if(cards.isEmpty()){
             new AlertDialog.Builder(a).setTitle("Moje kritické pozice")
-              .setMessage("Nejprve dokonči rozbor vlastní partie v této verzi. Významné chyby se automaticky uloží jako cvičení. Starší textové rozbory nemají uložené pozice.")
+              .setMessage(phase<0?"Nejprve dokonči rozbor vlastní partie. Významné chyby se automaticky uloží jako cvičení.":"Pro tuto fázi nejsou dosud uložena cvičení.")
               .setPositiveButton("OK",null).show();return;
         }
         Collections.sort(cards,(x,y)->{int cmp=Long.compare(p.getLong("due_"+x.id,0),p.getLong("due_"+y.id,0));return cmp!=0?cmp:x.id.compareTo(y.id);});
         long now=System.currentTimeMillis();String[] labels=new String[cards.size()];int due=0;
         for(int i=0;i<cards.size();i++){Card c=cards.get(i);boolean ready=p.getLong("due_"+c.id,0)<=now;if(ready)due++;labels[i]=(ready?"K opakování":"Naplánováno")+" · pozice "+(i+1)+" · pokusy "+p.getInt("attempt_"+c.id,0);}
-        new AlertDialog.Builder(a).setTitle("Moje kritické pozice – "+due+"/"+cards.size())
+        new AlertDialog.Builder(a).setTitle((phase<0?"Moje kritické pozice":MentorLongitudinalProfile.PHASES[phase])+" – "+due+"/"+cards.size())
           .setItems(labels,(d,w)->practice(a,cards.get(w))).setNegativeButton("Zavřít",null).show();
     }
     static void practice(Activity a,Card c){
@@ -136,7 +137,10 @@ final class MentorPersonalStudy {
                 if(!cancel.get()&&result>=0){
                     SharedPreferences p=prefs(a.getApplicationContext());
                     int streak=result==1&&!assisted?Math.min(5,p.getInt("streak_"+c.id,0)+1):0;
+                    String kind=assisted?"assisted_":"independent_", correct=assisted?"assistedOK_":"independentOK_";
                     p.edit().putInt("attempt_"+c.id,p.getInt("attempt_"+c.id,0)+1)
+                        .putInt(kind+c.id,p.getInt(kind+c.id,0)+1)
+                        .putInt(correct+c.id,p.getInt(correct+c.id,0)+(result==1?1:0))
                         .putInt("streak_"+c.id,streak).putLong("due_"+c.id,System.currentTimeMillis()+interval(streak,result==1,assisted)).apply();
                 }
             }catch(Exception e){output="Ověření nedokončeno: "+e.getMessage();}
