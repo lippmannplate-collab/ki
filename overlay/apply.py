@@ -1,0 +1,61 @@
+from pathlib import Path
+import shutil
+import sys
+
+root=Path(sys.argv[1])
+overlay=Path(__file__).parent
+java=root/"DroidFishApp/src/main/java/org/petero/droidfish"
+
+def patch(path, before, after):
+    s=path.read_text(encoding="utf-8")
+    if s.count(before)!=1:
+        raise RuntimeError(f"Expected exactly one match: {path}: {before[:80]}")
+    path.write_text(s.replace(before,after,1),encoding="utf-8")
+
+shutil.copyfile(overlay/"MentorGameReview.java",java/"MentorGameReview.java")
+patch(java/"gamelogic/DroidChessController.java",
+      "    /** Convert current game to PGN format. */",
+      """    /** Immutable snapshot of the current variation for offline review. */
+    public final synchronized Pair<Position, ArrayList<Move>> getMentorReviewHistory() {
+        Pair<Position, ArrayList<Move>> h = game.getUCIHistory();
+        ArrayList<Move> copy = new ArrayList<>();
+        for (Move m : h.second) copy.add(new Move(m));
+        return new Pair<>(new Position(h.first), copy);
+    }
+
+    /** Convert current game to PGN format. */""")
+patch(java/"ChessMentor.java",
+      "Runnable startAnalysis, PositionLoader loader) {",
+      "Runnable startAnalysis, PositionLoader loader, Runnable review, Runnable reviewProfile) {")
+# Both exercise and normal menus.
+p=java/"ChessMentor.java"
+s=p.read_text(encoding="utf-8")
+old='"Výuka aktuální pozice", "Můj výukový profil"}'
+assert s.count(old)==2
+p.write_text(s.replace(old,'"Výuka aktuální pozice", "Můj výukový profil", "Rozbor vlastní partie (Stockfish)", "Diagnostický profil"}'),encoding="utf-8")
+patch(p,"            else new MentorStudy(activity).dashboard(activity,loader);",
+      """            else if(selected==2) new MentorStudy(activity).dashboard(activity,loader);
+            else if(selected==3) review.run();
+            else reviewProfile.run();""")
+patch(java/"DroidFish.java",
+      """                } catch (ChessParseError e) {
+                    DroidFishApp.toast(getParseErrString(e), Toast.LENGTH_SHORT);
+                }
+            });
+            break;
+        case NEW_GAME:""",
+      """                } catch (ChessParseError e) {
+                    DroidFishApp.toast(getParseErrString(e), Toast.LENGTH_SHORT);
+                }
+            }, () -> MentorGameReview.show(this, ctrl.getMentorReviewHistory(),
+                    ctrl.getGameMode().getModeNr() != GameMode.PLAYER_BLACK),
+               () -> MentorGameReview.profile(this));
+            break;
+        case NEW_GAME:""")
+gradle=root/"DroidFishApp/build.gradle"
+patch(gradle,"versionCode 104","versionCode 105")
+patch(gradle,'versionName "0.6"','versionName "0.7"')
+tests=root/"DroidFishApp/src/test/java/org/petero/droidfish"
+tests.mkdir(parents=True,exist_ok=True)
+shutil.copyfile(overlay/"MentorGameReviewTest.java",tests/"MentorGameReviewTest.java")
+print("0.7 native overlay applied")
