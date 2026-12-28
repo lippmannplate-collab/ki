@@ -1,4 +1,4 @@
-name: Build Chess Mentor native APK
+name: Build Chess Mentor 0.7 native APK
 on:
   release:
     types: [published]
@@ -15,6 +15,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Fetch complete native source
         shell: bash
         run: |
@@ -23,6 +26,8 @@ jobs:
           echo '8bba54195ba3841554b5171fb40507075a798c092ad71c15c51989e28c6f5f76  AI_Chess_Mentor_0.6_GitHub_Actions.zip' | sha256sum -c -
           mkdir -p source
           unzip -q AI_Chess_Mentor_0.6_GitHub_Actions.zip -d source
+      - name: Apply version 0.7 diagnostic overlay
+        run: python3 overlay/apply.py source
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -57,7 +62,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash gradlew --no-daemon :DroidFishApp:assembleDebug 2>&1 | tee ../build-apk.log
+          bash mentor-tests/run-jvm-tests.sh
+          bash gradlew --no-daemon :DroidFishApp:assembleDebug :DroidFishApp:testDebugUnitTest --tests org.petero.droidfish.MentorGameReviewTest 2>&1 | tee ../build-apk.log
       - name: Verify native APK and signature
         working-directory: source
         shell: bash
@@ -67,11 +73,11 @@ jobs:
           "$ANDROID_HOME/build-tools/30.0.3/apksigner" verify --verbose "$APK"
           python3 mentor-tests/verify_native_apk.py "$APK"
           mkdir -p ../dist
-          cp "$APK" ../dist/AI_Chess_Mentor_0.6-debug.apk
+          cp "$APK" ../dist/AI_Chess_Mentor_0.7-debug.apk
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: AI_Chess_Mentor_0.6-native-APK
+          name: AI_Chess_Mentor_0.7-native-APK
           path: dist/AI_Chess_Mentor_0.6-debug.apk
           if-no-files-found: error
       - name: Upload build log
