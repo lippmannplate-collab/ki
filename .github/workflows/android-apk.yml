@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/android-apk.yml']
+    paths: ['.github/workflows/android-apk.yml', 'overlay/**']
 permissions:
   contents: read
 jobs:
@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AI_Chess_Mentor_0.7-native-APK
-          path: dist/AI_Chess_Mentor_0.6-debug.apk
+          path: dist/AI_Chess_Mentor_0.7-debug.apk
           if-no-files-found: error
       - name: Upload build log
         if: always()
