@@ -15,7 +15,7 @@ def patch(path, before, after):
 shutil.copyfile(overlay/"MentorGameReview.java",java/"MentorGameReview.java")
 shutil.copyfile(overlay/"MentorPersonalStudy.java",java/"MentorPersonalStudy.java")
 shutil.copyfile(overlay/"MentorLongitudinalProfile.java",java/"MentorLongitudinalProfile.java")
-shutil.copyfile(overlay/"MentorDialogue.java",java/"MentorDialogue.java")
+shutil.copyfile(overlay/"MentorSessionCoach.java",java/"MentorSessionCoach.java")
 patch(java/"gamelogic/DroidChessController.java",
       "    /** Convert current game to PGN format. */",
       """    /** Immutable snapshot of the current variation for offline review. */
@@ -57,7 +57,7 @@ patch(java/"DroidFish.java",
                     ctrl.getGameMode().getModeNr() != GameMode.PLAYER_BLACK),
                () -> MentorGameReview.profile(this),
                () -> MentorPersonalStudy.show(this),
-               () -> MentorDialogue.show(this));
+               () -> MentorSessionCoach.show(this));
             break;
         case NEW_GAME:""")
 gradle=root/"DroidFishApp/build.gradle"
