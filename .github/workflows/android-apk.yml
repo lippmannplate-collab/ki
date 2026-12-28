@@ -1,4 +1,4 @@
-name: Build Chess Mentor 0.9 native APK
+name: Build Chess Mentor 1.0 native APK
 on:
   release:
     types: [published]
@@ -35,7 +35,7 @@ jobs:
           echo '8bba54195ba3841554b5171fb40507075a798c092ad71c15c51989e28c6f5f76  AI_Chess_Mentor_0.6_GitHub_Actions.zip' | sha256sum -c -
           mkdir -p source
           unzip -q AI_Chess_Mentor_0.6_GitHub_Actions.zip -d source
-      - name: Apply version 0.9 diagnostic overlay
+      - name: Apply version 1.0 diagnostic overlay
         run: python3 overlay/apply.py source
       - uses: actions/setup-java@v5
         with:
@@ -94,7 +94,7 @@ jobs:
               raise SystemExit("Missing or invalid MENTOR_SIGNING_BUNDLE secret.")
           tools = pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools/30.0.3"
           apk = pathlib.Path("DroidFishApp/build/outputs/apk/debug/DroidFishApp-debug.apk")
-          signed = pathlib.Path("../dist/AI_Chess_Mentor_0.9-stable.apk")
+          signed = pathlib.Path("../dist/AI_Chess_Mentor_1.0-stable.apk")
           env = os.environ.copy()
           env.pop("MENTOR_SIGNING_BUNDLE", None)
           env["MENTOR_KEY_PASSWORD"] = password
@@ -121,12 +121,12 @@ jobs:
               raise SystemExit("Unexpected applicationId; refusing release.")
           print(package)
           PY
-          python3 mentor-tests/verify_native_apk.py ../dist/AI_Chess_Mentor_0.9-stable.apk
+          python3 mentor-tests/verify_native_apk.py ../dist/AI_Chess_Mentor_1.0-stable.apk
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: AI_Chess_Mentor_0.9-stable-APK
-          path: dist/AI_Chess_Mentor_0.9-stable.apk
+          name: AI_Chess_Mentor_1.0-stable-APK
+          path: dist/AI_Chess_Mentor_1.0-stable.apk
           if-no-files-found: error
       - name: Upload build log
         if: always()
