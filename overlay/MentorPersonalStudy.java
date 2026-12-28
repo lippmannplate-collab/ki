@@ -150,7 +150,7 @@ final class MentorPersonalStudy {
                 if(cancel.get()||a.isFinishing())return;
                 progress.dismiss();
                 AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Výsledek cvičení").setMessage(message).setPositiveButton("Zavřít",null);
-                if(!request.isEmpty())b.setNeutralButton("Zahájit výukový dialog",(d,w)->MentorDialogue.start(a,"Kritická pozice – "+MentorLongitudinalProfile.PHASES[MentorLongitudinalProfile.phase(c.fen)],request));
+                if(!request.isEmpty())b.setNeutralButton("Zahájit výukový dialog",(d,w)->MentorSessionCoach.start(a,"Kritická pozice – "+MentorLongitudinalProfile.PHASES[MentorLongitudinalProfile.phase(c.fen)],request));
                 b.show();
             });
         },"mentor-personal-study").start();
