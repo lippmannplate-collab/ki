@@ -44,12 +44,15 @@ final class MentorGameReview {
                 String root=TextIO.toFEN(pos), prefix="";
                 ArrayList<String> details=new ArrayList<>();
                 ArrayList<MentorPersonalStudy.Card> cards=new ArrayList<>();
+                MentorLongitudinalProfile.Review review=new MentorLongitudinalProfile.Review(white);
                 int examined=0, measured=0, totalLoss=0, inaccurate=0, mistakes=0, blunders=0, mates=0;
                 for(Move m:history.second){
                     if(cancel.get()||examined>=MAX_MOVES)break;
                     String actual=TextIO.moveToUCIString(m);
                     if(pos.whiteMove==white){
                         examined++;
+                        MentorLongitudinalProfile.Stats phase=review.phases[MentorLongitudinalProfile.phase(TextIO.toFEN(pos),pos.fullMoveCounter)];
+                        phase.examined++;
                         final int n=examined;
                         a.runOnUiThread(()->{if(progress.isShowing())progress.setMessage("Hodnocení tahu "+n+" (nejvýše "+MAX_MOVES+")…");});
                         String position="position fen "+root+(prefix.isEmpty()?"":" moves"+prefix);
@@ -58,12 +61,15 @@ final class MentorGameReview {
                         Search best=sf.search(position,null);
                         if(cancel.get())break;
                         if(actual.equals(best.bestMove)&&actual.equals(best.moves.get(best.deepest()))){
-                            if(best.deepest()>=MIN_DEPTH)measured++;
-                            else details.add(label+": nedostatečná hloubka.");
+                            if(best.deepest()>=MIN_DEPTH){
+                                Score score=best.scores.get(best.deepest());
+                                if(score.mate)phase.stableMate++;
+                                else{measured++;phase.cp(0);}
+                            }else{phase.unresolved++;details.add(label+": nedostatečná hloubka.");}
                         }else{
                             Search played=sf.search(position,actual);
                             if(cancel.get())break;
-                            Comparison c=compare(best,played);
+                            Comparison c=compare(best,played,actual);
                             if(c!=null && actual.equals(played.moves.get(c.depth)) &&
                                (c.centipawns>=100 || (c.mateChange && MentorPersonalStudy.verdict(best.scores.get(c.depth),played.scores.get(c.depth))==0))) {
                                 String alternative=best.moves.get(c.depth);
@@ -73,10 +79,15 @@ final class MentorGameReview {
                                     cards.add(new MentorPersonalStudy.Card(cardId,TextIO.toFEN(pos),position,label,actual,alternative,played.pvs.get(c.depth),best.pvs.get(c.depth),evidence));
                                 }
                             }
-                            if(c==null){details.add(label+": nesrovnatelné skóre (hloubka/meze).");}
-                            else if(c.mateChange){mates++;details.add(label+": změna matové situace; nejlepší "+best.moves.get(c.depth)+" (d"+c.depth+").");}
+                            if(c==null){
+                                int d=MentorPersonalStudy.commonDepth(best,played,actual);
+                                if(d>=MIN_DEPTH&&best.scores.get(d).mate&&played.scores.get(d).mate&&
+                                   Integer.signum(best.scores.get(d).value)==Integer.signum(played.scores.get(d).value))phase.stableMate++;
+                                else{phase.unresolved++;details.add(label+": nesrovnatelné skóre (hloubka/meze).");}
+                            }
+                            else if(c.mateChange){mates++;phase.mate(best.scores.get(c.depth),played.scores.get(c.depth));details.add(label+": změna matové situace; nejlepší "+best.moves.get(c.depth)+" (d"+c.depth+").");}
                             else if(c.centipawns>=0){
-                                measured++;totalLoss+=c.centipawns;
+                                measured++;totalLoss+=c.centipawns;phase.cp(c.centipawns);
                                 if(c.centipawns>=200)blunders++;
                                 else if(c.centipawns>=100)mistakes++;
                                 else if(c.centipawns>=50)inaccurate++;
@@ -98,7 +109,9 @@ final class MentorGameReview {
                     // Store one record per exact reviewed line + side. Repeating the same line replaces it.
                     String key=UUID.nameUUIDFromBytes((root+"|"+prefix+"|"+white).getBytes("UTF-8")).toString();
                     SharedPreferences p=a.getApplicationContext().getSharedPreferences(PREF,Context.MODE_PRIVATE);
-                    p.edit().putString("last",result).putString("lastKey",key).putString("review_"+key,result).apply();
+                    SharedPreferences.Editor editor=p.edit().putString("last",result).putString("lastKey",key).putString("review_"+key,result);
+                    MentorLongitudinalProfile.attach(p,editor,key,review);
+                    editor.apply();
                 }
             }catch(Exception e){if(!cancel.get())error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
             finally{ACTIVE.set(false);}
@@ -116,7 +129,10 @@ final class MentorGameReview {
         int n=0;for(String k:p.getAll().keySet())if(k.startsWith("review_"))n++;
         String last=p.getString("last","Zatím žádný dokončený rozbor.");
         new AlertDialog.Builder(a).setTitle("Diagnostický profil – "+n+" rozborů")
-            .setMessage(last).setPositiveButton("Zavřít",null).show();
+            .setItems(new String[]{"Dlouhodobý profil a výukové priority","Poslední rozbor"},(d,w)->{
+                if(w==0)MentorLongitudinalProfile.show(a);
+                else new AlertDialog.Builder(a).setTitle("Poslední rozbor").setMessage(last).setPositiveButton("Zavřít",null).show();
+            }).setNegativeButton("Zavřít",null).show();
     }
 
     static final class Score {
@@ -149,11 +165,12 @@ final class MentorGameReview {
         final int depth,centipawns;final boolean mateChange;
         Comparison(int d,int cp,boolean m){depth=d;centipawns=cp;mateChange=m;}
     }
-    static Comparison compare(Search best,Search played){
+    static Comparison compare(Search best,Search played){return compare(best,played,null);}
+    static Comparison compare(Search best,Search played,String candidate){
         for(int d:best.scores.descendingKeySet()){
             if(d<MIN_DEPTH)break;
             Score a=best.scores.get(d),b=played.scores.get(d);
-            if(b==null)continue;
+            if(b==null||(candidate!=null&&!candidate.equals(played.moves.get(d))))continue;
             if(a.mate||b.mate){
                 boolean changed=a.mate!=b.mate||(a.mate&&b.mate&&Integer.signum(a.value)!=Integer.signum(b.value));
                 return changed?new Comparison(d,-1,true):null;
