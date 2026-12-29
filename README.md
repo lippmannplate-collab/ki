@@ -18,3 +18,6 @@ Hlavní obrazovka je expozimetr: pevné ISO filmu a clona, živé či ruční EV
 
 ## 2.1.0
 AUTO reciprocity: default p=1.3 above 1 s, illustrative sensitivity scenarios p=1.1 and 1.7, uncorrected linear time also displayed. Not a confidence interval or film-specific prediction. Button on main screen selects AUTO, off, custom exponent/preset or empirical curve. Existing enabled custom corrections are preserved; previously disabled correction becomes AUTO at first migration, and can be disabled again. Material profiles retain mode. Tests cover AUTO and correction ordering.
+
+## 2.1.1
+Preview fit-center with sensor orientation and display rotation, fixed preview position above variable-length correction text, fixed exposure readout height. Meter updates at most four times per second from median/smoothed values. Briefly retains last reading with explicit stale label; cannot lock or start a new timer using stale data. Physical-device preview still needs verification.

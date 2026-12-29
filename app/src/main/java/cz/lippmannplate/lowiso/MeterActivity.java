@@ -17,6 +17,10 @@ import java.util.*;
 
 public class MeterActivity extends Activity {
  private TextureView preview;
+ private Size previewSize;
+ private long lastGood=0,lastPaint=0;
+ private boolean liveReady=false;
+ private static final long HOLD_MS=1500, PAINT_MS=250;
  private TextView reading,status,exposure,summary,timer,apLabel;
  private EditText filmIso,filmAperture;
  private Button lockButton,timerButton,recipButton;
@@ -41,7 +45,7 @@ public class MeterActivity extends Activity {
   public void run(){
    if(!active)return;
    if(lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame>2500){
-    recent.clear();raw=Double.NaN;display("Měření přerušeno");
+    recent.clear();raw=Double.NaN;liveReady=false;lastGood=0;display("Měření přerušeno");
    }
    ui.postDelayed(this,500);
   }
@@ -92,17 +96,22 @@ public class MeterActivity extends Activity {
   filmAperture=edit(col,s("f2","8"),true);filmAperture.setTextSize(27);
   filmAperture.setSelectAllOnFocus(true);
   root.addView(text("KONEČNÝ EXPOZIČNÍ ČAS",13));
-  exposure=text("—",38);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
+  exposure=text("—",38);exposure.setTextColor(0xffc9e6d1);
+  exposure.setSingleLine(true);exposure.setGravity(Gravity.CENTER_VERTICAL);
+  if(Build.VERSION.SDK_INT>=26)exposure.setAutoSizeTextTypeUniformWithConfiguration(18,38,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+  else exposure.setEllipsize(android.text.TextUtils.TruncateAt.END);
+  root.addView(exposure,new LinearLayout.LayoutParams(-1,dp(62)));
+  FrameLayout finder=new FrameLayout(this);finder.setBackgroundColor(Color.BLACK);
+  root.addView(finder,new LinearLayout.LayoutParams(-1,dp(240)));
+  preview=new TextureView(this);finder.addView(preview,new FrameLayout.LayoutParams(-1,-1));
+  reading=text("— EV100",16);reading.setSingleLine(true);root.addView(reading);
+  status=text("Příprava fotoaparátu",13);status.setMaxLines(2);status.setMinLines(2);root.addView(status);
   summary=text("",14);root.addView(summary);
   recipButton=button(root,"Reciprocita",this::reciprocityDialog);
-  preview=new TextureView(this);
-  root.addView(preview,new LinearLayout.LayoutParams(-1,dp(175)));
-  reading=text("— EV100",16);root.addView(reading);
-  status=text("Příprava fotoaparátu",13);root.addView(status);
   LinearLayout r1=row(root);
   lockButton=halfButton(r1,"Aretovat",()->{
    if(locked){locked=false;lockedEV=Double.NaN;}
-   else if(Double.isFinite(effectiveEV())){lockedEV=effectiveEV();locked=true;}
+   else if((manualMode||fresh())&&Double.isFinite(effectiveEV())){lockedEV=effectiveEV();locked=true;}
    display(lastStatus);
   });
   halfButton(r1,"Živě / ručně",this::manualDialog);
@@ -110,7 +119,7 @@ public class MeterActivity extends Activity {
   LinearLayout r3=row(root);halfButton(r3,"Profily filmu",this::profilesDialog);halfButton(r3,"Kalibrace",this::calibrationDialog);
   timerButton=button(root,"Spustit časovač",()->{
    if(timerEnd!=0){timerEnd=0;ui.removeCallbacks(tick);timer.setText("Časovač zastaven");display(lastStatus);return;}
-   if(current==null||current.finalTime>31536000)return;
+   if(current==null||current.finalTime>31536000||(!locked&&!manualMode&&!fresh()))return;
    timerEnd=SystemClock.elapsedRealtime()+Math.max(1,Math.round(current.finalTime*1000));
    if(!locked){lockedEV=effectiveEV();locked=true;}
    ui.removeCallbacks(tick);tick.run();display(lastStatus);
@@ -134,7 +143,7 @@ public class MeterActivity extends Activity {
   display(lastStatus);
   preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
    public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){open();}
-   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
+   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){configurePreview(w,h);}
    public boolean onSurfaceTextureDestroyed(SurfaceTexture t){close();return true;}
    public void onSurfaceTextureUpdated(SurfaceTexture t){}
   });
@@ -345,7 +354,7 @@ public class MeterActivity extends Activity {
  private void close(){
   generation++;opening=false;
   if(session!=null){session.close();session=null;}if(device!=null){device.close();device=null;}if(surface!=null){surface.release();surface=null;}
-  recent.clear();raw=Double.NaN;lastFrame=0;display("Měření zastaveno");
+  recent.clear();raw=Double.NaN;lastFrame=0;lastGood=0;liveReady=false;lastPaint=0;display("Měření zastaveno");
  }
  private void open(){
   if(!active||opening||device!=null||!preview.isAvailable()||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return;
@@ -373,6 +382,22 @@ public class MeterActivity extends Activity {
    },ui);
   }catch(Exception e){close();display("Fotoaparát nelze otevřít");}
  }
+ private void configurePreview(int w,int h){
+  if(previewSize==null||chars==null||w<=0||h<=0)return;
+  Integer sensor=chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+  int orientation=sensor==null?90:sensor;
+  int rotation=getWindowManager().getDefaultDisplay().getRotation()*90;
+  boolean naturalSwap=orientation%180!=0;
+  float bw=naturalSwap?previewSize.getHeight():previewSize.getWidth();
+  float bh=naturalSwap?previewSize.getWidth():previewSize.getHeight();
+  boolean displaySwap=rotation%180!=0;
+  float rw=displaySwap?bh:bw,rh=displaySwap?bw:bh;
+  float scale=Math.min(w/rw,h/rh);
+  android.graphics.Matrix matrix=new android.graphics.Matrix();
+  matrix.setScale(bw*scale/w,bh*scale/h,w/2f,h/2f);
+  matrix.postRotate(-rotation,w/2f,h/2f);
+  preview.setTransform(matrix);
+ }
  private void startPreview(final int token){
   try{
    SurfaceTexture st=preview.getSurfaceTexture();
@@ -386,7 +411,9 @@ public class MeterActivity extends Activity {
     double cost=Math.abs(Math.log((double)s.getWidth()*s.getHeight()/(1280.0*960)))+2*Math.abs(aspect-4.0/3);
     if(cost<best){best=cost;chosen=s;}
    }
+   previewSize=chosen;
    st.setDefaultBufferSize(chosen.getWidth(),chosen.getHeight());
+   configurePreview(preview.getWidth(),preview.getHeight());
    surface=new Surface(st);
    final CaptureRequest.Builder request=device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
    request.addTarget(surface);
@@ -410,6 +437,17 @@ public class MeterActivity extends Activity {
    },ui);
   }catch(Exception e){close();display("Náhled fotoaparátu není dostupný");}
  }
+ private void publish(String message){
+  lastStatus=message;
+  long now=SystemClock.elapsedRealtime();
+  if(now-lastPaint>=PAINT_MS){lastPaint=now;display(message);}
+ }
+ private void unstable(String message,boolean clear){
+  if(clear)recent.clear();
+  liveReady=false;
+  if(SystemClock.elapsedRealtime()-lastGood>HOLD_MS)raw=Double.NaN;
+  publish(message);
+ }
  private void measure(TotalCaptureResult r){
   lastFrame=SystemClock.elapsedRealtime();
   Long ns=r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
@@ -417,30 +455,35 @@ public class MeterActivity extends Activity {
   Float aperture=r.get(CaptureResult.LENS_APERTURE);
   double n=aperture!=null?aperture:fixedAperture;
   if(ns==null||iso==null||ns<=0||iso<=0||!Double.isFinite(n)||n<=0){
-   recent.clear();raw=Double.NaN;display("Telefon neposkytuje potřebná expoziční metadata");return;
+   unstable("Telefon neposkytuje potřebná expoziční metadata",true);return;
   }
   Integer ae=r.get(CaptureResult.CONTROL_AE_STATE);
   if(ae!=null&&ae!=CaptureResult.CONTROL_AE_STATE_CONVERGED&&ae!=CaptureResult.CONTROL_AE_STATE_LOCKED){
-   recent.clear();raw=Double.NaN;display(ae==CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED?"Nedostatek světla pro automatickou expozici":"Měřím — čekám na ustálení");return;
+   unstable(ae==CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED?"Nedostatek světla":"Měřím — čekám na ustálení",true);return;
   }
   double t=ns*1e-9;
   double ev=Math.log(n*n/t*100.0/iso)/Math.log(2);
-  if(!Double.isFinite(ev)){raw=Double.NaN;recent.clear();display("Neplatná expozice");return;}
+  if(!Double.isFinite(ev)){unstable("Neplatná expozice",true);return;}
   recent.add(ev);while(recent.size()>8)recent.removeFirst();
   double min=Collections.min(recent),max=Collections.max(recent);
-  if(recent.size()<5||max-min>0.35){raw=Double.NaN;display("Měřím — čekám na ustálení");return;}
+  if(recent.size()<5||max-min>0.35){unstable("Měřím — čekám na ustálení",false);return;}
   double[] values=new double[recent.size()];int i=0;for(double v:recent)values[i++]=v;Arrays.sort(values);
-  raw=(values[(values.length-1)/2]+values[values.length/2])/2;
+  double median=(values[(values.length-1)/2]+values[values.length/2])/2;
+  if(!Double.isFinite(raw)||Math.abs(median-raw)>0.7)raw=median;
+  else if(Math.abs(median-raw)>0.04)raw=0.8*raw+0.2*median;
+  liveReady=true;lastGood=lastFrame;
   String info="Měření ustáleno";
   Range<Long> tr=chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
   Range<Integer> ir=chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
   if((tr!=null&&(ns>=tr.getUpper()*0.95||ns<=tr.getLower()*1.05))||(ir!=null&&iso>=ir.getUpper()*0.95))info="Pozor: možná hranice měřicího rozsahu";
   if(ae==null)info+=" • stabilita ověřena jen z hodnot";
-  display(info);
+  publish(info);
  }
 
- private boolean fresh(){return active&&Double.isFinite(raw)&&lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<2500;}
- private double effectiveEV(){return locked?lockedEV:manualMode?manualEV:fresh()?raw+offset:Double.NaN;}
+ private boolean fresh(){return active&&liveReady&&Double.isFinite(raw)&&lastGood>0&&SystemClock.elapsedRealtime()-lastGood<1000;}
+ private boolean held(){return active&&Double.isFinite(raw)&&lastGood>0&&SystemClock.elapsedRealtime()-lastGood<=HOLD_MS;}
+ private double effectiveEV(){return locked?lockedEV:manualMode?manualEV:(fresh()||held())?raw+offset:Double.NaN;}
+ private void setText(TextView view,String value){if(!android.text.TextUtils.equals(view.getText(),value))view.setText(value);}
  private String formatTime(double t){
   if(!Double.isFinite(t)||t<0)return "—";if(t==0)return "0 s";
   if(t<1)return "1/"+String.format(cs,"%.2f",1/t)+" s";
@@ -453,23 +496,23 @@ public class MeterActivity extends Activity {
  private void display(String message){
   lastStatus=message;if(reading==null)return;
   double ev=effectiveEV();
-  reading.setText(Double.isFinite(ev)?String.format(cs,"%.2f EV100 • %s",ev,locked?"ARETOVÁNO":manualMode?"RUČNĚ":"ŽIVĚ"):"— EV100");
-  status.setText(locked?"Měření aretováno":manualMode?"Externí nebo ruční měření":message);
-  lockButton.setText(locked?"Uvolnit":"Aretovat");lockButton.setEnabled(locked||Double.isFinite(ev));
+  setText(reading,Double.isFinite(ev)?String.format(cs,"%.2f EV100 • %s",ev,locked?"ARETOVÁNO":manualMode?"RUČNĚ":fresh()?"ŽIVĚ":"POSLEDNÍ ÚDAJ"):"— EV100");
+  setText(status,locked?"Měření aretováno":manualMode?"Externí nebo ruční měření":message);
+  setText(lockButton,locked?"Uvolnit":"Aretovat");lockButton.setEnabled(locked||((manualMode||fresh())&&Double.isFinite(ev)));
   current=null;
-  recipButton.setText(reciprocityLabel());
+  setText(recipButton,reciprocityLabel());
   try{
    if(!Double.isFinite(ev))throw new IllegalArgumentException("Čekám na platné měření světla");
    current=ExposureMath.calculate(ev,options());
-   exposure.setText(formatTime(current.finalTime));
+   setText(exposure,formatTime(current.finalTime));
    String detail="Základ: "+formatTime(current.basic)+"  •  lineární "+factor(current.total())+"\nMěch "+factor(current.bell)+" · filtry "+factor(current.filters)+" · transmise "+factor(current.transmission)+"\nOkraj "+factor(current.edge)+" · EV "+factor(current.manual)+" · reciprocita "+factor(current.reciprocity);
    if(s("recipMode","auto").equals("auto")){
     detail+="\nAUTO – orientační odhad, bez korekce: "+formatTime(current.linear);
     if(current.linear>1)detail+="\nVarianty p 1,1 – 1,7: "+formatTime(current.estimateLow)+" až "+(Double.isFinite(current.estimateHigh)?formatTime(current.estimateHigh):"mimo rozsah");
    }
-   summary.setText(detail);
-  }catch(Exception e){exposure.setText("—");summary.setText(e.getMessage()==null?"Neplatné nastavení":e.getMessage());}
-  timerButton.setEnabled(timerEnd!=0||(current!=null&&current.finalTime<=31536000));timerButton.setText(timerEnd!=0?"Zastavit časovač":"Spustit časovač");
+   setText(summary,detail);
+  }catch(Exception e){setText(exposure,"—");setText(summary,e.getMessage()==null?"Neplatné nastavení":e.getMessage());}
+  timerButton.setEnabled(timerEnd!=0||(current!=null&&current.finalTime<=31536000&&(locked||manualMode||fresh())));setText(timerButton,timerEnd!=0?"Zastavit časovač":"Spustit časovač");
  }
  private void calibrationDialog(){
   LinearLayout l=dialogBody();l.addView(text(String.format(cs,"Korekce telefonu: %+.2f EV",offset),14));
