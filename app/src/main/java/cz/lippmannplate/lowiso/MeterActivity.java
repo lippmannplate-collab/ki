@@ -57,14 +57,14 @@ public class MeterActivity extends Activity {
   TextView heading=text("EXPOZIMETR",20);root.addView(heading);
   LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.HORIZONTAL);
   root.addView(fields);
-  filmIso=numberField(fields,"ISO FILMU / EI",prefs.getString("iso2","0,1"));
-  filmAperture=numberField(fields,"CLONA f/",prefs.getString("f2","8"));
+  filmIso=numberField(fields,"ISO FILMU (PEVNÉ)",prefs.getString("iso2","0,1"));
+  filmAperture=numberField(fields,"CLONA OBJEKTIVU f/",prefs.getString("f2","8"));
   root.addView(text("EXPOZIČNÍ ČAS",13));
   exposure=text("—",36);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
   exposureDetail=text("",13);root.addView(exposureDetail);
   preview=new TextureView(this);
   root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
-  reading=text("— EV100",18);root.addView(reading);
+  reading=text("— EV100",14);root.addView(reading);
   status=text("Příprava fotoaparátu",15);root.addView(status);
   calibration=text("",14);root.addView(calibration);
   use=button(root,"Použít naměřenou expozici",()->{
@@ -103,8 +103,8 @@ public class MeterActivity extends Activity {
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),0,dp(4),0);
   row.addView(col,lp);
-  TextView l=text(label,14);l.setTextColor(0xffc9e6d1);col.addView(l);
-  EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(25);e.setTextColor(Color.WHITE);
+  TextView l=text(label,12);l.setTextColor(0xffc9e6d1);col.addView(l);
+  EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(30);e.setTextColor(Color.WHITE);
   e.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
   e.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
   e.setSelectAllOnFocus(true);e.setText(initial);col.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
@@ -236,11 +236,11 @@ public class MeterActivity extends Activity {
   if(recent.size()<5||max-min>0.35){raw=Double.NaN;display("Měřím — čekám na ustálení");return;}
   double[] values=new double[recent.size()];int i=0;for(double v:recent)values[i++]=v;Arrays.sort(values);
   raw=(values[(values.length-1)/2]+values[values.length/2])/2;
-  String info=String.format(cs,"Snímač telefonu (AUTO): ISO %d · f/%.2f",iso,n);
+  String info="Měření ustáleno";
   Range<Long> tr=chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
   Range<Integer> ir=chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
-  if((tr!=null&&(ns>=tr.getUpper()*0.95||ns<=tr.getLower()*1.05))||(ir!=null&&iso>=ir.getUpper()*0.95))info+="\nPozor: možná hranice rozsahu snímače";
-  if(ae==null)info+="\nStav AE není dostupný";
+  if((tr!=null&&(ns>=tr.getUpper()*0.95||ns<=tr.getLower()*1.05))||(ir!=null&&iso>=ir.getUpper()*0.95))info="Pozor: možná hranice měřicího rozsahu";
+  if(ae==null)info+=" • stabilita ověřena jen z hodnot";
   display(info);
  }
  private boolean fresh(){return active&&Double.isFinite(raw)&&lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<2500;}
@@ -253,7 +253,7 @@ public class MeterActivity extends Activity {
   double t=ok?liveTime():Double.NaN;
   boolean valid=Double.isFinite(t)&&t>0;
   exposure.setText(valid?formatTime(t):"—");
-  exposureDetail.setText(valid?"Včetně nastavených korekcí":ok?"Zkontrolujte ISO filmu, clonu a korekce":"Čekám na platné měření světla");
+  exposureDetail.setText(valid?"Čas pro nastavený film a objektiv":ok?"Zkontrolujte ISO filmu, clonu a korekce":"Čekám na platné měření světla");
   use.setEnabled(ok&&valid);calibrate.setEnabled(ok);reset.setEnabled(cameraId!=null);
  }
  private void calibrationDialog(){

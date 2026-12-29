@@ -9,3 +9,6 @@ Zadní fotoaparát přes Camera2: odrazové měření z automatické expozice, E
 
 ## 1.2.0
 ISO filmu/EI a pracovní clona jsou trvale nahoře v živém expozimetru; výsledný čas se přepočítává za chodu včetně dříve nastavených korekcí. Tlačítko Použít přenese měření i obě hodnoty do kalkulátoru. ISO snímače je oddělený údaj.
+
+## 1.2.1
+Automatické ISO a clona snímače telefonu nejsou zobrazovány. Slouží pouze k internímu odvození EV100. Zobrazené ISO a clona v živém expozimetru jsou hodnoty zadané uživatelem pro filmový fotoaparát; automatika je nemění.

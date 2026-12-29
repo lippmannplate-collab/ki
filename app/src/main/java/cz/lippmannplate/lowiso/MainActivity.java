@@ -50,13 +50,13 @@ public class MainActivity extends Activity {
   if(Build.VERSION.SDK_INT>=35) root.setOnApplyWindowInsetsListener((v,i)->{ android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()); v.setPadding(dp(20)+a.left,dp(20)+a.top,dp(20)+a.right,dp(20)+a.bottom); return i; });
   title("LOW ISO",32); title("Expoziční kalkulátor",16);
   title("FOTOGRAFICKÝ MATERIÁL",20);
-  iso2=field("ISO filmu / EI","0,1","iso2");
+  iso2=field("ISO filmu / EI (pevně nastavené)","0,1","iso2");
   f2=field("Pracovní clona f/","8","f2");
   button("Změřit světlo fotoaparátem",()->startActivityForResult(new Intent(this,MeterActivity.class),101));
   title("NAMĚŘENÁ EXPOZICE — RUČNĚ",20);
-  iso1=field("ISO expozimetru","100","iso1");
+  iso1=field("Referenční ISO externího expozimetru","100","iso1");
   t1=field("Čas v sekundách (např. 1/125)","1/125","t1");
-  f1=field("Naměřená clona f/","8","f1");
+  f1=field("Referenční clona externího expozimetru f/","8","f1");
   title("KOREKCE",20);
   nd=field("Filtr / dodatečná korekce (EV)","0","nd");
   focal=field("Ohnisko objektivu (mm; 0 = vypnuto)","0","focal");
