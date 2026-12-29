@@ -17,6 +17,11 @@ public class ExposureMathTest {
   fails(()->ExposureMath.curveTime(100,"1;1\n10;20"));
   eq(ExposureMath.ev100(100,8,1.0/64),12);
   fails(()->ExposureMath.filterFactor("ND:-1"));
+  ExposureMath.Options auto=new ExposureMath.Options();auto.iso=100;auto.aperture=8;auto.reciprocity=true;auto.auto=true;
+  ExposureMath.Result estimate=ExposureMath.calculate(0,auto);
+  eq(estimate.linear,64);eq(estimate.finalTime,Math.pow(64,1.3));eq(estimate.estimateLow,Math.pow(64,1.1));eq(estimate.estimateHigh,Math.pow(64,1.7));
+  ExposureMath.Result shortTime=ExposureMath.calculate(8,auto);eq(shortTime.finalTime,.25);eq(shortTime.estimateHigh,.25);
+  auto.filters=true;auto.filterText="X:2";eq(ExposureMath.calculate(0,auto).finalTime,Math.pow(128,1.3));
   System.out.println("Exposure math tests passed");
  }
 }

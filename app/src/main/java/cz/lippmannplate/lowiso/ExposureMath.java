@@ -23,12 +23,13 @@ final class ExposureMath {
  }
 
  static final class Options {
-  boolean pinhole,bell,filters,transmission,tstop,edge,manual,reciprocity,table;
+  boolean pinhole,bell,filters,transmission,tstop,edge,manual,reciprocity,table,auto;
   double iso=0.1, aperture=8, length=150, diameter=0.3, focal=250, draw=250, trans=100, tNumber=8, angle=0, ev=0, exponent=1, ref=1;
   String filterText="", curve="";
  }
  static final class Result {
   double n, basic, bell=1,filters=1,transmission=1,edge=1,manual=1,linear,finalTime,reciprocity=1;
+  double estimateLow=Double.NaN,estimateHigh=Double.NaN;
   double total(){return linear/basic;}
  }
  static double requirePositive(double x,String label){
@@ -75,6 +76,10 @@ final class ExposureMath {
   double a=Math.log(t/lo.getKey())/Math.log(hi.getKey()/lo.getKey());
   return requirePositive(Math.exp(Math.log(lo.getValue())+a*Math.log(hi.getValue()/lo.getValue())),"Neplatná křivka");
  }
+ static final double AUTO_EXPONENT=1.3, AUTO_LOW=1.1, AUTO_HIGH=1.7, AUTO_REF=1.0;
+ static double estimate(double t,double p){
+  try{return correct(t,p,AUTO_REF);}catch(IllegalArgumentException e){return Double.POSITIVE_INFINITY;}
+ }
  static Result calculate(double ev100,Options o){
   if(!Double.isFinite(ev100))throw new IllegalArgumentException("Chybí měření");
   Result r=new Result();
@@ -97,7 +102,11 @@ final class ExposureMath {
   }
   if(o.manual)r.manual=Math.pow(2,o.ev);
   r.linear=requirePositive(r.basic*r.bell*r.filters*r.transmission*r.edge*r.manual,"Lineární čas mimo rozsah");
-  r.finalTime=o.reciprocity?(o.table?curveTime(r.linear,o.curve):correct(r.linear,o.exponent,o.ref)):r.linear;
+  if(o.reciprocity&&o.auto){
+   r.finalTime=correct(r.linear,AUTO_EXPONENT,AUTO_REF);
+   r.estimateLow=estimate(r.linear,AUTO_LOW);
+   r.estimateHigh=estimate(r.linear,AUTO_HIGH);
+  }else r.finalTime=o.reciprocity?(o.table?curveTime(r.linear,o.curve):correct(r.linear,o.exponent,o.ref)):r.linear;
   r.reciprocity=r.finalTime/r.linear;
   return r;
  }

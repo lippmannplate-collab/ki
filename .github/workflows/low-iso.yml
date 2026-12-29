@@ -33,6 +33,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LOW-ISO-2.0.0
+          name: LOW-ISO-2.1.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

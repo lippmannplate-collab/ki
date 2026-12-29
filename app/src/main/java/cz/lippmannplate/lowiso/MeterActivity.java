@@ -19,7 +19,7 @@ public class MeterActivity extends Activity {
  private TextureView preview;
  private TextView reading,status,exposure,summary,timer,apLabel;
  private EditText filmIso,filmAperture;
- private Button lockButton,timerButton;
+ private Button lockButton,timerButton,recipButton;
  private CameraDevice device;
  private CameraCaptureSession session;
  private Surface surface;
@@ -72,6 +72,11 @@ public class MeterActivity extends Activity {
    try{if(ExposureMath.parse(prefs.getString("exponent","1"))>1)e.putBoolean("recipOn",true);}catch(Exception ignored){}
    e.putBoolean("v2migrated",true).apply();
   }
+  if(!prefs.contains("recipMode")){
+   // Preserve deliberately configured custom curves/exponents; otherwise offer auto by default.
+   String mode=b("recipOn")?(b("curveOn")?"curve":"exponent"):"auto";
+   prefs.edit().putString("recipMode",mode).apply();
+  }
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
   LinearLayout root=column();root.setBackgroundColor(0xff141414);root.setPadding(dp(16),dp(16),dp(16),dp(16));
   scroll.addView(root);setContentView(scroll);
@@ -89,6 +94,7 @@ public class MeterActivity extends Activity {
   root.addView(text("KONEČNÝ EXPOZIČNÍ ČAS",13));
   exposure=text("—",38);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
   summary=text("",14);root.addView(summary);
+  recipButton=button(root,"Reciprocita",this::reciprocityDialog);
   preview=new TextureView(this);
   root.addView(preview,new LinearLayout.LayoutParams(-1,dp(175)));
   reading=text("— EV100",16);root.addView(reading);
@@ -206,9 +212,7 @@ public class MeterActivity extends Activity {
   EditText angle=field(l,"Úhel od optické osy (°)",s("edgeAngle","0"),true);
   l.addView(text("Pouze přibližná lokální korekce; prodloužení může přeexponovat střed. Nevyrovná vinětaci.",13));
   CheckBox manual=check(l,"Vlastní korekce EV",b("manualOn"));EditText ev=field(l,"Korekce (+ prodlouží čas)",s("manualCorrection","0"),true);
-  CheckBox recip=check(l,"Schwarzschildův jev / reciprocita",b("recipOn")),table=check(l,"Použít individuální křivku místo exponentu",b("curveOn"));
-  EditText p=field(l,"Exponent (≥ 1)",s("exponent","1"),true),ref=field(l,"Referenční čas (s)",s("threshold","1"),true);
-  EditText curve=multi(l,"Křivka: jeden pár za řádek, nominální;korigovaný čas (s). Mimo rozsah bez extrapolace.",s("curve",""));
+  button(l,"Model reciprocity se nastavuje na hlavní obrazovce",()->notice("Po uložení korekcí klepněte na Reciprocita."));
   settingsDialog("Expoziční korekce",l,()->{
    if(bell.isChecked()){ExposureMath.positive(str(f));ExposureMath.positive(str(d));}
    if(filters.isChecked())ExposureMath.filterFactor(str(filter));
@@ -218,16 +222,58 @@ public class MeterActivity extends Activity {
    }
    if(edge.isChecked()&&(val(angle)<0||val(angle)>=90))throw new IllegalArgumentException("Úhel musí být 0 až méně než 90°");
    if(manual.isChecked())val(ev);
-   if(recip.isChecked()){
-    if(table.isChecked()){
-     String first=str(curve).split("\\r?\\n")[0].split(";")[0];ExposureMath.curveTime(ExposureMath.positive(first),str(curve));
-    }else ExposureMath.correct(1,val(p),ExposureMath.positive(str(ref)));
-   }
    prefs.edit().putBoolean("bellOn",bell.isChecked()).putString("focal",str(f)).putString("draw",str(d))
     .putBoolean("filtersOn",filters.isChecked()).putString("filters",str(filter))
     .putBoolean("transOn",trans.isChecked()).putBoolean("tstopOn",tstop.isChecked()).putString("trans",str(tr)).putString("tNumber",str(tn))
     .putBoolean("edgeOn",edge.isChecked()).putString("edgeAngle",str(angle)).putBoolean("manualOn",manual.isChecked()).putString("manualCorrection",str(ev))
-    .putBoolean("recipOn",recip.isChecked()).putBoolean("curveOn",table.isChecked()).putString("exponent",str(p)).putString("threshold",str(ref)).putString("curve",str(curve)).apply();
+    .apply();
+  });
+ }
+ private String reciprocityLabel(){
+  switch(s("recipMode","auto")){
+   case "off":return "Reciprocita: vypnuto";
+   case "curve":return "Reciprocita: individuální křivka";
+   case "exponent":return "Reciprocita: p = "+s("exponent","1,3");
+   default:return "Reciprocita: AUTO (odhad p = 1,3)";
+  }
+ }
+ private void reciprocityDialog(){
+  LinearLayout l=dialogBody();
+  l.addView(text("AUTO je pracovní odhad neznámé emulze, nikoli fyzikální charakteristika filmu. Od 1 s používá p = 1,3 a zobrazuje varianty p = 1,1 až 1,7.",14));
+  RadioGroup group=new RadioGroup(this);group.setOrientation(1);l.addView(group);
+  String[] keys={"auto","off","exponent","curve"};
+  String[] labels={"AUTO — orientační odhad","Vypnuto — bez korekce","Vlastní exponent / předvolba","Individuální křivka emulze"};
+  for(int i=0;i<keys.length;i++){
+   RadioButton r=new RadioButton(this);r.setId(100+i);r.setText(labels[i]);r.setTextColor(Color.WHITE);group.addView(r);
+   if(keys[i].equals(s("recipMode","auto")))group.check(100+i);
+  }
+  if(group.getCheckedRadioButtonId()==-1)group.check(100);
+  LinearLayout exp=column();l.addView(exp);
+  EditText p=field(exp,"Exponent p (≥ 1)",s("exponent","1,3"),true);
+  EditText ref=field(exp,"Referenční čas (s)",s("threshold","1"),true);
+  Spinner presets=new Spinner(this);
+  String[] presetLabels={"Předvolby exponentu","1,0 — bez odchylky","1,1 — velmi slabá","1,2 — slabá","1,3 — střední","1,5 — silná","1,7 — velmi silná"};
+  String[] presetValues={"","1,0","1,1","1,2","1,3","1,5","1,7"};
+  ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,presetLabels);
+  adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);presets.setAdapter(adapter);exp.addView(presets);
+  presets.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+   public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){if(pos>0){p.setText(presetValues[pos]);ref.setText("1");}}
+   public void onNothingSelected(AdapterView<?> parent){}
+  });
+  LinearLayout tab=column();l.addView(tab);
+  EditText curve=multi(tab,"Křivka: nominální;korigovaný čas (s), jeden pár za řádek.",s("curve",""));
+  Runnable show=()->{int i=group.getCheckedRadioButtonId();exp.setVisibility(i==102?View.VISIBLE:View.GONE);tab.setVisibility(i==103?View.VISIBLE:View.GONE);};
+  group.setOnCheckedChangeListener((g,id)->show.run());show.run();
+  settingsDialog("Schwarzschildův jev",l,()->{
+   String mode=keys[group.getCheckedRadioButtonId()-100];
+   if(mode.equals("exponent"))ExposureMath.correct(1,val(p),ExposureMath.positive(str(ref)));
+   if(mode.equals("curve")){
+    String first=str(curve).split("\\r?\\n")[0].split(";")[0];ExposureMath.curveTime(ExposureMath.positive(first),str(curve));
+   }
+   SharedPreferences.Editor e=prefs.edit().putString("recipMode",mode).putBoolean("recipOn",!mode.equals("off")).putBoolean("curveOn",mode.equals("curve"));
+   if(mode.equals("exponent"))e.putString("exponent",str(p)).putString("threshold",str(ref));
+   if(mode.equals("curve"))e.putString("curve",str(curve));
+   e.apply();
   });
  }
  private ExposureMath.Options options(){
@@ -239,8 +285,9 @@ public class MeterActivity extends Activity {
   o.transmission=b("transOn");o.tstop=b("tstopOn");if(o.transmission&&!o.pinhole){if(o.tstop)o.tNumber=number("tNumber","8");else o.trans=number("trans","100");}
   o.edge=b("edgeOn");if(o.edge&&o.pinhole)o.angle=number("edgeAngle","0");
   o.manual=b("manualOn");if(o.manual)o.ev=number("manualCorrection","0");
-  o.reciprocity=b("recipOn");o.table=b("curveOn");o.curve=s("curve","");
-  if(o.reciprocity&&!o.table){o.exponent=number("exponent","1");o.ref=number("threshold","1");}
+  String mode=s("recipMode","auto");
+  o.reciprocity=!mode.equals("off");o.auto=mode.equals("auto");o.table=mode.equals("curve");o.curve=s("curve","");
+  if(o.reciprocity&&!o.table&&!o.auto){o.exponent=number("exponent","1,3");o.ref=number("threshold","1");}
   return o;
  }
  private void manualDialog(){
@@ -262,7 +309,7 @@ public class MeterActivity extends Activity {
     String key=str(name);if(key.isEmpty())throw new IllegalArgumentException();
     ExposureMath.positive(str(filmIso));
     org.json.JSONObject j=new org.json.JSONObject();
-    j.put("iso",str(filmIso)).put("recip",b("recipOn")).put("table",b("curveOn")).put("p",s("exponent","1")).put("ref",s("threshold","1")).put("curve",s("curve",""));
+    j.put("iso",str(filmIso)).put("mode",s("recipMode","auto")).put("recip",!s("recipMode","auto").equals("off")).put("table",s("recipMode","auto").equals("curve")).put("p",s("exponent","1")).put("ref",s("threshold","1")).put("curve",s("curve",""));
     prefs.edit().putString("profile2:"+key,j.toString()).putString("profileName",key).apply();notice("Profil uložen");
    }catch(Exception e){notice("Neplatný profil");}
   });
@@ -271,11 +318,11 @@ public class MeterActivity extends Activity {
   for(String key:names)button(l,"Načíst: "+key,()->{
    try{
     String json=prefs.getString("profile2:"+key,null);
-    String iso,p,r,c="";boolean recip,table=false;
-    if(json!=null){org.json.JSONObject j=new org.json.JSONObject(json);iso=j.getString("iso");recip=j.getBoolean("recip");table=j.getBoolean("table");p=j.getString("p");r=j.getString("ref");c=j.getString("curve");}
-    else{String[] a=s("profile:"+key,"").split("\\|",-1);iso=a[0];p=a[1];r=a[2];recip=ExposureMath.parse(p)>1;}
+    String iso,p,r,c="",mode;boolean recip,table=false;
+    if(json!=null){org.json.JSONObject j=new org.json.JSONObject(json);iso=j.getString("iso");recip=j.getBoolean("recip");table=j.getBoolean("table");p=j.getString("p");r=j.getString("ref");c=j.getString("curve");mode=j.optString("mode",recip?(table?"curve":"exponent"):"off");}
+    else{String[] a=s("profile:"+key,"").split("\\|",-1);iso=a[0];p=a[1];r=a[2];recip=ExposureMath.parse(p)>1;mode=recip?"exponent":"off";}
     ExposureMath.positive(iso);
-    prefs.edit().putString("iso2",iso).putString("profileName",key).putBoolean("recipOn",recip).putBoolean("curveOn",table).putString("exponent",p).putString("threshold",r).putString("curve",c).apply();
+    prefs.edit().putString("iso2",iso).putString("profileName",key).putString("recipMode",mode).putBoolean("recipOn",recip).putBoolean("curveOn",table).putString("exponent",p).putString("threshold",r).putString("curve",c).apply();
     filmIso.setText(iso);name.setText(key);display(lastStatus);notice("Profil načten");
    }catch(Exception e){notice("Profil nelze načíst");}
   });
@@ -410,11 +457,17 @@ public class MeterActivity extends Activity {
   status.setText(locked?"Měření aretováno":manualMode?"Externí nebo ruční měření":message);
   lockButton.setText(locked?"Uvolnit":"Aretovat");lockButton.setEnabled(locked||Double.isFinite(ev));
   current=null;
+  recipButton.setText(reciprocityLabel());
   try{
    if(!Double.isFinite(ev))throw new IllegalArgumentException("Čekám na platné měření světla");
    current=ExposureMath.calculate(ev,options());
    exposure.setText(formatTime(current.finalTime));
-   summary.setText("Základ: "+formatTime(current.basic)+"  •  lineární "+factor(current.total())+"\nMěch "+factor(current.bell)+" · filtry "+factor(current.filters)+" · transmise "+factor(current.transmission)+"\nOkraj "+factor(current.edge)+" · EV "+factor(current.manual)+" · reciprocita "+factor(current.reciprocity));
+   String detail="Základ: "+formatTime(current.basic)+"  •  lineární "+factor(current.total())+"\nMěch "+factor(current.bell)+" · filtry "+factor(current.filters)+" · transmise "+factor(current.transmission)+"\nOkraj "+factor(current.edge)+" · EV "+factor(current.manual)+" · reciprocita "+factor(current.reciprocity);
+   if(s("recipMode","auto").equals("auto")){
+    detail+="\nAUTO – orientační odhad, bez korekce: "+formatTime(current.linear);
+    if(current.linear>1)detail+="\nVarianty p 1,1 – 1,7: "+formatTime(current.estimateLow)+" až "+(Double.isFinite(current.estimateHigh)?formatTime(current.estimateHigh):"mimo rozsah");
+   }
+   summary.setText(detail);
   }catch(Exception e){exposure.setText("—");summary.setText(e.getMessage()==null?"Neplatné nastavení":e.getMessage());}
   timerButton.setEnabled(timerEnd!=0||(current!=null&&current.finalTime<=31536000));timerButton.setText(timerEnd!=0?"Zastavit časovač":"Spustit časovač");
  }

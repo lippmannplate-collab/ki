@@ -15,3 +15,6 @@ Automatické ISO a clona snímače telefonu nejsou zobrazovány. Slouží pouze 
 
 ## 2.0.0
 Hlavní obrazovka je expozimetr: pevné ISO filmu a clona, živé či ruční EV100, aretace, přímý časovač. ISO a clona telefonu nejsou zobrazeny. Optika: volné hodnoty, logaritmická stupnice f/1 až f/4096, pinhole L/d. Samostatně zapínatelné korekce: měch, více filtrů ND/EV/faktor, transmise nebo T-stop (nikoli obojí), přibližná cos^4 lokální korekce okraje pinhole, vlastní EV a reciprocita (exponent nebo individuální tabulka s logaritmickou interpolací bez extrapolace nad rozsahem). V režimu pinhole se měch a transmise objektivu neuplatní. Profily uchovávají ISO a reciprocitu. Časovač v otevřené aplikaci, do jednoho roku; zvuk závisí na nastavení telefonu. CI obsahuje testy expoziční matematiky. Debug APK není podepsána trvalým distribučním klíčem.
+
+## 2.1.0
+AUTO reciprocity: default p=1.3 above 1 s, illustrative sensitivity scenarios p=1.1 and 1.7, uncorrected linear time also displayed. Not a confidence interval or film-specific prediction. Button on main screen selects AUTO, off, custom exponent/preset or empirical curve. Existing enabled custom corrections are preserved; previously disabled correction becomes AUTO at first migration, and can be disabled again. Material profiles retain mode. Tests cover AUTO and correction ordering.
