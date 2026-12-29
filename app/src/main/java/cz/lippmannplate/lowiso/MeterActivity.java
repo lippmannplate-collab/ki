@@ -16,7 +16,8 @@ import java.util.*;
 
 public class MeterActivity extends Activity {
  private TextureView preview;
- private TextView reading, status, calibration;
+ private TextView reading, status, calibration, exposure, exposureDetail;
+ private EditText filmIso, filmAperture;
  private Button use, calibrate, reset;
  private CameraDevice device;
  private CameraCaptureSession session;
@@ -53,22 +54,41 @@ public class MeterActivity extends Activity {
    android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars());
    v.setPadding(dp(16)+a.left,dp(12)+a.top,dp(16)+a.right,dp(12)+a.bottom);return i;
   });
-  TextView heading=text("EXPOZIMETR",24);root.addView(heading);
+  TextView heading=text("EXPOZIMETR",20);root.addView(heading);
+  LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.HORIZONTAL);
+  root.addView(fields);
+  filmIso=numberField(fields,"ISO FILMU / EI",prefs.getString("iso2","0,1"));
+  filmAperture=numberField(fields,"CLONA f/",prefs.getString("f2","8"));
+  root.addView(text("EXPOZIČNÍ ČAS",13));
+  exposure=text("—",36);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
+  exposureDetail=text("",13);root.addView(exposureDetail);
   preview=new TextureView(this);
   root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
-  reading=text("— EV100",32);reading.setTextColor(0xffc9e6d1);root.addView(reading);
+  reading=text("— EV100",18);root.addView(reading);
   status=text("Příprava fotoaparátu",15);root.addView(status);
   calibration=text("",14);root.addView(calibration);
   use=button(root,"Použít naměřenou expozici",()->{
-   if(!fresh())return;
+   if(!fresh()||!Double.isFinite(liveTime()))return;
    Intent data=new Intent();data.putExtra("ev100",raw+offset);
+   data.putExtra("filmIso",filmIso.getText().toString());
+   data.putExtra("filmAperture",filmAperture.getText().toString());
    setResult(RESULT_OK,data);finish();
   });
-  calibrate=button(root,"Kalibrovat podle referenčního EV100",this::calibrationDialog);
-  reset=button(root,"Zrušit kalibraci",()->{
+  LinearLayout controls=new LinearLayout(this);controls.setOrientation(LinearLayout.HORIZONTAL);root.addView(controls);
+  calibrate=button(controls,"Kalibrovat",this::calibrationDialog);
+  reset=button(controls,"Zrušit kalibraci",()->{
    if(cameraId==null)return;offset=0;prefs.edit().remove("meterOffset:"+cameraId).apply();display(status.getText().toString());
   });
-  button(root,"Zpět",this::finish);
+  calibrate.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+  reset.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+  android.text.TextWatcher watcher=new android.text.TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+   public void onTextChanged(CharSequence s,int start,int before,int count){display(status.getText().toString());}
+   public void afterTextChanged(android.text.Editable e){}
+  };
+  filmIso.addTextChangedListener(watcher);filmAperture.addTextChangedListener(watcher);
+  root.setFocusableInTouchMode(true);root.requestFocus();
+  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   setContentView(root);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   display("Příprava fotoaparátu");
@@ -78,6 +98,33 @@ public class MeterActivity extends Activity {
    public boolean onSurfaceTextureDestroyed(SurfaceTexture t){close();return true;}
    public void onSurfaceTextureUpdated(SurfaceTexture t){}
   });
+ }
+ private EditText numberField(LinearLayout row,String label,String initial){
+  LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),0,dp(4),0);
+  row.addView(col,lp);
+  TextView l=text(label,14);l.setTextColor(0xffc9e6d1);col.addView(l);
+  EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(25);e.setTextColor(Color.WHITE);
+  e.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
+  e.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+  e.setSelectAllOnFocus(true);e.setText(initial);col.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
+ }
+ private double liveTime(){
+  try{
+   double iso=ExposureMath.positive(filmIso.getText().toString());
+   double n=ExposureMath.positive(filmAperture.getText().toString());
+   double f=ExposureMath.parse(prefs.getString("focal","0")),d=ExposureMath.parse(prefs.getString("draw","0"));
+   double nd=ExposureMath.parse(prefs.getString("nd","0")),p=ExposureMath.positive(prefs.getString("exponent","1")),ref=ExposureMath.positive(prefs.getString("threshold","1"));
+   double t=n*n*100.0/iso/Math.pow(2,raw+offset);
+   return ExposureMath.correct(ExposureMath.base(t,nd,ExposureMath.bellows(f,d)),p,ref);
+  }catch(Exception e){return Double.NaN;}
+ }
+ private String formatTime(double t){
+  if(t<1)return "1/"+String.format(cs,"%.2f",1/t)+" s";
+  if(t<60)return String.format(cs,"%.2f s",t);
+  if(t>9e15)return String.format(cs,"%.3g s",t);
+  long s=Math.round(t);
+  return (s/3600>0?s/3600+" h ":"")+(s%3600/60)+" min "+s%60+" s";
  }
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(Color.WHITE);v.setPadding(0,dp(3),0,dp(3));return v;}
@@ -189,7 +236,7 @@ public class MeterActivity extends Activity {
   if(recent.size()<5||max-min>0.35){raw=Double.NaN;display("Měřím — čekám na ustálení");return;}
   double[] values=new double[recent.size()];int i=0;for(double v:recent)values[i++]=v;Arrays.sort(values);
   raw=(values[(values.length-1)/2]+values[values.length/2])/2;
-  String info=String.format(cs,"ISO %d · f/%.2f · %.6f s",iso,n,t);
+  String info=String.format(cs,"Snímač telefonu (AUTO): ISO %d · f/%.2f",iso,n);
   Range<Long> tr=chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
   Range<Integer> ir=chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
   if((tr!=null&&(ns>=tr.getUpper()*0.95||ns<=tr.getLower()*1.05))||(ir!=null&&iso>=ir.getUpper()*0.95))info+="\nPozor: možná hranice rozsahu snímače";
@@ -203,7 +250,11 @@ public class MeterActivity extends Activity {
   reading.setText(ok?String.format(cs,"%.2f EV100",raw+offset):"— EV100");
   status.setText(message);
   calibration.setText(String.format(cs,"Kalibrace: %+.2f EV • odražené světlo",offset));
-  use.setEnabled(ok);calibrate.setEnabled(ok);reset.setEnabled(cameraId!=null);
+  double t=ok?liveTime():Double.NaN;
+  boolean valid=Double.isFinite(t)&&t>0;
+  exposure.setText(valid?formatTime(t):"—");
+  exposureDetail.setText(valid?"Včetně nastavených korekcí":ok?"Zkontrolujte ISO filmu, clonu a korekce":"Čekám na platné měření světla");
+  use.setEnabled(ok&&valid);calibrate.setEnabled(ok);reset.setEnabled(cameraId!=null);
  }
  private void calibrationDialog(){
   if(!fresh())return;

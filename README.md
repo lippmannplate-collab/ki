@@ -6,3 +6,6 @@ GitHub Actions sestaví debug APK. Pro stabilní aktualizace je potřeba trvalý
 
 ## 1.1.0 — fotoaparát jako expozimetr
 Zadní fotoaparát přes Camera2: odrazové měření z automatické expozice, EV100 = log2(N²/t × 100/ISO). Výsledná kalibrace je aditivní posun EV uložený pro konkrétní ID fotoaparátu. Při nedostupných expozičních metadatech nelze měřit; režim ručního kalkulátoru zůstává funkční. Nejde o luxmetr ani certifikovaný bodový expozimetr. Přesnost ověřte referenčním expozimetrem za stejného osvětlení; pozor na krajní rozsah telefonu, protisvětlo a spektrální citlivost filmu. Náhled se neukládá. Debug podpis může být jiný než v 1.0.0.
+
+## 1.2.0
+ISO filmu/EI a pracovní clona jsou trvale nahoře v živém expozimetru; výsledný čas se přepočítává za chodu včetně dříve nastavených korekcí. Tlačítko Použít přenese měření i obě hodnoty do kalkulátoru. ISO snímače je oddělený údaj.

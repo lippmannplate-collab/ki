@@ -49,14 +49,14 @@ public class MainActivity extends Activity {
   scroll.addView(root); setContentView(scroll);
   if(Build.VERSION.SDK_INT>=35) root.setOnApplyWindowInsetsListener((v,i)->{ android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()); v.setPadding(dp(20)+a.left,dp(20)+a.top,dp(20)+a.right,dp(20)+a.bottom); return i; });
   title("LOW ISO",32); title("Expoziční kalkulátor",16);
+  title("FOTOGRAFICKÝ MATERIÁL",20);
+  iso2=field("ISO filmu / EI","0,1","iso2");
+  f2=field("Pracovní clona f/","8","f2");
   button("Změřit světlo fotoaparátem",()->startActivityForResult(new Intent(this,MeterActivity.class),101));
-  title("NAMĚŘENÁ EXPOZICE",20);
+  title("NAMĚŘENÁ EXPOZICE — RUČNĚ",20);
   iso1=field("ISO expozimetru","100","iso1");
   t1=field("Čas v sekundách (např. 1/125)","1/125","t1");
   f1=field("Naměřená clona f/","8","f1");
-  title("FOTOGRAFICKÝ MATERIÁL",20);
-  iso2=field("Citlivost ISO / EI","0,1","iso2");
-  f2=field("Pracovní clona f/","8","f2");
   title("KOREKCE",20);
   nd=field("Filtr / dodatečná korekce (EV)","0","nd");
   focal=field("Ohnisko objektivu (mm; 0 = vypnuto)","0","focal");
@@ -105,6 +105,9 @@ public class MainActivity extends Activity {
    double ev=data.getDoubleExtra("ev100",Double.NaN);
    double t=64.0/Math.pow(2,ev);
    if(Double.isFinite(t)&&t>0){
+    String film=data.getStringExtra("filmIso"), aperture=data.getStringExtra("filmAperture");
+    if(film!=null)iso2.setText(film);
+    if(aperture!=null)f2.setText(aperture);
     iso1.setText("100"); f1.setText("8"); t1.setText(Double.toString(t)); calculate();
     toast("Měření přeneseno do kalkulátoru");
    }
@@ -139,10 +142,9 @@ public class MainActivity extends Activity {
   try{
    double a=positive(iso1), b=positive(iso2), t=positive(t1), n1=positive(f1), n2=positive(f2);
    double ev=num(nd), f=num(focal), d=num(draw), p=positive(exponent), ref=positive(threshold);
-   if(f<0||d<0||(f==0)!=(d==0)||p<1)throw new IllegalArgumentException();
-   double bell=f==0?1:Math.pow(d/f,2);
-   double base=t*a/b*Math.pow(n2/n1,2)*Math.pow(2,ev)*bell;
-   seconds=base>ref?ref*Math.pow(base/ref,p):base;
+   double bell=ExposureMath.bellows(f,d);
+   double base=ExposureMath.base(t*a/b*Math.pow(n2/n1,2),ev,bell);
+   seconds=ExposureMath.correct(base,p,ref);
    if(!Double.isFinite(seconds)||seconds<=0)throw new IllegalArgumentException();
    result.setText(format(seconds));
    detail.setText("Bez reciprocity: "+format(base)+"\nKorekce: "+String.format(cs,"%+.2f EV",Math.log(seconds/t)/Math.log(2))+"\nFaktor měchu: "+String.format(cs,"%.3f×",bell));
