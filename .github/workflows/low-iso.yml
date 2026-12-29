@@ -21,6 +21,11 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Test exposure math
+        run: |
+          mkdir -p /tmp/lowiso-test
+          javac -d /tmp/lowiso-test app/src/main/java/cz/lippmannplate/lowiso/ExposureMath.java tests/ExposureMathTest.java
+          java -cp /tmp/lowiso-test cz.lippmannplate.lowiso.ExposureMathTest
       - name: Build
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK signature
@@ -28,6 +33,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LOW-ISO-1.2.1
+          name: LOW-ISO-2.0.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

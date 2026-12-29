@@ -12,3 +12,6 @@ ISO filmu/EI a pracovní clona jsou trvale nahoře v živém expozimetru; výsle
 
 ## 1.2.1
 Automatické ISO a clona snímače telefonu nejsou zobrazovány. Slouží pouze k internímu odvození EV100. Zobrazené ISO a clona v živém expozimetru jsou hodnoty zadané uživatelem pro filmový fotoaparát; automatika je nemění.
+
+## 2.0.0
+Hlavní obrazovka je expozimetr: pevné ISO filmu a clona, živé či ruční EV100, aretace, přímý časovač. ISO a clona telefonu nejsou zobrazeny. Optika: volné hodnoty, logaritmická stupnice f/1 až f/4096, pinhole L/d. Samostatně zapínatelné korekce: měch, více filtrů ND/EV/faktor, transmise nebo T-stop (nikoli obojí), přibližná cos^4 lokální korekce okraje pinhole, vlastní EV a reciprocita (exponent nebo individuální tabulka s logaritmickou interpolací bez extrapolace nad rozsahem). V režimu pinhole se měch a transmise objektivu neuplatní. Profily uchovávají ISO a reciprocitu. Časovač v otevřené aplikaci, do jednoho roku; zvuk závisí na nastavení telefonu. CI obsahuje testy expoziční matematiky. Debug APK není podepsána trvalým distribučním klíčem.

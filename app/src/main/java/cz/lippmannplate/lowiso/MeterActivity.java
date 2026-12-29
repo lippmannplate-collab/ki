@@ -12,86 +12,120 @@ import android.util.Range;
 import android.view.*;
 import android.widget.*;
 import android.graphics.Color;
+import android.text.*;
 import java.util.*;
 
 public class MeterActivity extends Activity {
  private TextureView preview;
- private TextView reading, status, calibration, exposure, exposureDetail;
- private EditText filmIso, filmAperture;
- private Button use, calibrate, reset;
+ private TextView reading,status,exposure,summary,timer,apLabel;
+ private EditText filmIso,filmAperture;
+ private Button lockButton,timerButton;
  private CameraDevice device;
  private CameraCaptureSession session;
  private Surface surface;
  private CameraCharacteristics chars;
  private String cameraId;
- private boolean active, opening;
+ private boolean active,opening,locked,manualMode,editing;
  private int generation;
  private float fixedAperture=Float.NaN;
- private double raw=Double.NaN, offset=0;
+ private double raw=Double.NaN,offset=0,lockedEV=Double.NaN,manualEV=12;
+ private ExposureMath.Result current;
  private final ArrayDeque<Double> recent=new ArrayDeque<>();
  private final Handler ui=new Handler(Looper.getMainLooper());
  private SharedPreferences prefs;
  private final Locale cs=new Locale("cs","CZ");
  private static final int REQUEST_CAMERA=41;
- private long lastFrame=0;
+ private long lastFrame=0,timerEnd=0;
+ private String lastStatus="Příprava fotoaparátu";
  private final Runnable watchdog=new Runnable(){
   public void run(){
    if(!active)return;
-   if(lastFrame>0 && SystemClock.elapsedRealtime()-lastFrame>2500){
-    recent.clear(); raw=Double.NaN; display("Měření přerušeno");
+   if(lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame>2500){
+    recent.clear();raw=Double.NaN;display("Měření přerušeno");
    }
    ui.postDelayed(this,500);
+  }
+ };
+ private final Runnable tick=new Runnable(){
+  public void run(){
+   if(timerEnd==0)return;
+   long ms=Math.max(0,timerEnd-SystemClock.elapsedRealtime());
+   timer.setText("Zbývá: "+formatTime(Math.ceil(ms/1000.0)));
+   if(ms>0)ui.postDelayed(this,150);
+   else{
+    timerEnd=0;timerButton.setText("Spustit časovač");timer.setText("Expozice dokončena");
+    try{
+     android.media.ToneGenerator g=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,90);
+     g.startTone(android.media.ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,800);
+     ui.postDelayed(g::release,1000);
+    }catch(Exception ignored){}
+   }
   }
  };
  @Override public void onCreate(Bundle b){
   super.onCreate(b);
   prefs=getSharedPreferences("lowiso",MODE_PRIVATE);
-  LinearLayout root=new LinearLayout(this);
-  root.setOrientation(LinearLayout.VERTICAL);
-  root.setBackgroundColor(0xff141414);
-  root.setPadding(dp(16),dp(24),dp(16),dp(16));
-  if(Build.VERSION.SDK_INT>=35) root.setOnApplyWindowInsetsListener((v,i)->{
+  if(!prefs.getBoolean("v2migrated",false)){
+   SharedPreferences.Editor e=prefs.edit();
+   try{if(ExposureMath.parse(prefs.getString("focal","0"))>0&&ExposureMath.parse(prefs.getString("draw","0"))>0)e.putBoolean("bellOn",true);}catch(Exception ignored){}
+   try{if(ExposureMath.parse(prefs.getString("nd","0"))!=0)e.putBoolean("manualOn",true).putString("manualCorrection",prefs.getString("nd","0"));}catch(Exception ignored){}
+   try{if(ExposureMath.parse(prefs.getString("exponent","1"))>1)e.putBoolean("recipOn",true);}catch(Exception ignored){}
+   e.putBoolean("v2migrated",true).apply();
+  }
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+  LinearLayout root=column();root.setBackgroundColor(0xff141414);root.setPadding(dp(16),dp(16),dp(16),dp(16));
+  scroll.addView(root);setContentView(scroll);
+  if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,i)->{
    android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars());
    v.setPadding(dp(16)+a.left,dp(12)+a.top,dp(16)+a.right,dp(12)+a.bottom);return i;
   });
-  TextView heading=text("EXPOZIMETR",20);root.addView(heading);
-  LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.HORIZONTAL);
-  root.addView(fields);
-  filmIso=numberField(fields,"ISO FILMU (PEVNÉ)",prefs.getString("iso2","0,1"));
-  filmAperture=numberField(fields,"CLONA OBJEKTIVU f/",prefs.getString("f2","8"));
-  root.addView(text("EXPOZIČNÍ ČAS",13));
-  exposure=text("—",36);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
-  exposureDetail=text("",13);root.addView(exposureDetail);
+  root.addView(text("LOW ISO  •  EXPOZIMETR",20));
+  LinearLayout fields=row(root);
+  filmIso=numberField(fields,"ISO FILMU / EI",s("iso2","0,1"),true);
+  LinearLayout col=column();fields.addView(col,new LinearLayout.LayoutParams(0,-2,1));
+  apLabel=text("CLONA OBJEKTIVU f/",13);col.addView(apLabel);
+  filmAperture=edit(col,s("f2","8"),true);filmAperture.setTextSize(27);
+  filmAperture.setSelectAllOnFocus(true);
+  root.addView(text("KONEČNÝ EXPOZIČNÍ ČAS",13));
+  exposure=text("—",38);exposure.setTextColor(0xffc9e6d1);root.addView(exposure);
+  summary=text("",14);root.addView(summary);
   preview=new TextureView(this);
-  root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
-  reading=text("— EV100",14);root.addView(reading);
-  status=text("Příprava fotoaparátu",15);root.addView(status);
-  calibration=text("",14);root.addView(calibration);
-  use=button(root,"Použít naměřenou expozici",()->{
-   if(!fresh()||!Double.isFinite(liveTime()))return;
-   Intent data=new Intent();data.putExtra("ev100",raw+offset);
-   data.putExtra("filmIso",filmIso.getText().toString());
-   data.putExtra("filmAperture",filmAperture.getText().toString());
-   setResult(RESULT_OK,data);finish();
+  root.addView(preview,new LinearLayout.LayoutParams(-1,dp(175)));
+  reading=text("— EV100",16);root.addView(reading);
+  status=text("Příprava fotoaparátu",13);root.addView(status);
+  LinearLayout r1=row(root);
+  lockButton=halfButton(r1,"Aretovat",()->{
+   if(locked){locked=false;lockedEV=Double.NaN;}
+   else if(Double.isFinite(effectiveEV())){lockedEV=effectiveEV();locked=true;}
+   display(lastStatus);
   });
-  LinearLayout controls=new LinearLayout(this);controls.setOrientation(LinearLayout.HORIZONTAL);root.addView(controls);
-  calibrate=button(controls,"Kalibrovat",this::calibrationDialog);
-  reset=button(controls,"Zrušit kalibraci",()->{
-   if(cameraId==null)return;offset=0;prefs.edit().remove("meterOffset:"+cameraId).apply();display(status.getText().toString());
+  halfButton(r1,"Živě / ručně",this::manualDialog);
+  LinearLayout r2=row(root);halfButton(r2,"Optika / pinhole",this::opticsDialog);halfButton(r2,"Korekce",this::correctionsDialog);
+  LinearLayout r3=row(root);halfButton(r3,"Profily filmu",this::profilesDialog);halfButton(r3,"Kalibrace",this::calibrationDialog);
+  timerButton=button(root,"Spustit časovač",()->{
+   if(timerEnd!=0){timerEnd=0;ui.removeCallbacks(tick);timer.setText("Časovač zastaven");display(lastStatus);return;}
+   if(current==null||current.finalTime>31536000)return;
+   timerEnd=SystemClock.elapsedRealtime()+Math.max(1,Math.round(current.finalTime*1000));
+   if(!locked){lockedEV=effectiveEV();locked=true;}
+   ui.removeCallbacks(tick);tick.run();display(lastStatus);
   });
-  calibrate.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  reset.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  android.text.TextWatcher watcher=new android.text.TextWatcher(){
-   public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-   public void onTextChanged(CharSequence s,int start,int before,int count){display(status.getText().toString());}
-   public void afterTextChanged(android.text.Editable e){}
+  timer=text("",18);root.addView(timer);
+  TextWatcher watcher=new TextWatcher(){
+   public void beforeTextChanged(CharSequence a,int st,int c,int after){}
+   public void onTextChanged(CharSequence a,int st,int before,int c){
+    if(editing)return;
+    try{ExposureMath.positive(filmIso.getText().toString());prefs.edit().putString("iso2",filmIso.getText().toString()).apply();}catch(Exception ignored){}
+    if(!b("pinholeOn"))try{ExposureMath.positive(filmAperture.getText().toString());prefs.edit().putString("f2",filmAperture.getText().toString()).apply();}catch(Exception ignored){}
+    display(lastStatus);
+   }
+   public void afterTextChanged(Editable e){}
   };
   filmIso.addTextChangedListener(watcher);filmAperture.addTextChangedListener(watcher);
+  refreshOptics();
   root.setFocusableInTouchMode(true);root.requestFocus();
   getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-  setContentView(root);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-  display("Příprava fotoaparátu");
+  display(lastStatus);
   preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
    public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){open();}
    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
@@ -99,58 +133,172 @@ public class MeterActivity extends Activity {
    public void onSurfaceTextureUpdated(SurfaceTexture t){}
   });
  }
- private EditText numberField(LinearLayout row,String label,String initial){
-  LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),0,dp(4),0);
-  row.addView(col,lp);
-  TextView l=text(label,12);l.setTextColor(0xffc9e6d1);col.addView(l);
-  EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(30);e.setTextColor(Color.WHITE);
-  e.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
-  e.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-  e.setSelectAllOnFocus(true);e.setText(initial);col.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
- }
- private double liveTime(){
-  try{
-   double iso=ExposureMath.positive(filmIso.getText().toString());
-   double n=ExposureMath.positive(filmAperture.getText().toString());
-   double f=ExposureMath.parse(prefs.getString("focal","0")),d=ExposureMath.parse(prefs.getString("draw","0"));
-   double nd=ExposureMath.parse(prefs.getString("nd","0")),p=ExposureMath.positive(prefs.getString("exponent","1")),ref=ExposureMath.positive(prefs.getString("threshold","1"));
-   double t=n*n*100.0/iso/Math.pow(2,raw+offset);
-   return ExposureMath.correct(ExposureMath.base(t,nd,ExposureMath.bellows(f,d)),p,ref);
-  }catch(Exception e){return Double.NaN;}
- }
- private String formatTime(double t){
-  if(t<1)return "1/"+String.format(cs,"%.2f",1/t)+" s";
-  if(t<60)return String.format(cs,"%.2f s",t);
-  if(t>9e15)return String.format(cs,"%.3g s",t);
-  long s=Math.round(t);
-  return (s/3600>0?s/3600+" h ":"")+(s%3600/60)+" min "+s%60+" s";
- }
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+ private String s(String k,String d){return prefs.getString(k,d);}
+ private boolean b(String k){return prefs.getBoolean(k,false);}
+ private double number(String k,String d){return ExposureMath.parse(s(k,d));}
+ private double val(EditText e){return ExposureMath.parse(e.getText().toString());}
+ private String str(EditText e){return e.getText().toString().trim();}
+ private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
+ private LinearLayout row(LinearLayout parent){LinearLayout l=new LinearLayout(this);l.setOrientation(0);parent.addView(l);return l;}
  private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(Color.WHITE);v.setPadding(0,dp(3),0,dp(3));return v;}
  private Button button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());l.addView(b);return b;}
+ private Button halfButton(LinearLayout row,String s,Runnable r){Button b=button(row,s,r);b.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));return b;}
+ private EditText edit(LinearLayout parent,String value,boolean numeric){
+  EditText e=new EditText(this);e.setSingleLine(true);e.setTextColor(Color.WHITE);e.setTextSize(20);
+  if(numeric){e.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,-"));e.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);}
+  e.setText(value);parent.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
+ }
+ private EditText numberField(LinearLayout row,String label,String initial,boolean numeric){
+  LinearLayout col=column();LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(0,0,dp(6),0);row.addView(col,lp);
+  col.addView(text(label,13));EditText e=edit(col,initial,numeric);e.setTextSize(27);e.setSelectAllOnFocus(true);return e;
+ }
+ private EditText field(LinearLayout l,String label,String initial,boolean numeric){l.addView(text(label,14));return edit(l,initial,numeric);}
+ private EditText multi(LinearLayout l,String label,String initial){
+  l.addView(text(label,14));EditText e=new EditText(this);e.setTextColor(Color.WHITE);e.setText(initial);
+  e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);e.setMinLines(2);e.setMaxLines(5);l.addView(e);return e;
+ }
+ private CheckBox check(LinearLayout l,String label,boolean checked){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(Color.WHITE);c.setChecked(checked);l.addView(c);return c;}
+ private LinearLayout dialogBody(){LinearLayout l=column();l.setPadding(dp(18),dp(8),dp(18),dp(8));return l;}
+ private ScrollView scroll(LinearLayout l){ScrollView v=new ScrollView(this);v.addView(l);return v;}
+ private void notice(String t){Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
+ private interface Save {void run() throws Exception;}
+ private void settingsDialog(String title,LinearLayout l,Save save){
+  AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(scroll(l)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
+  d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   try{save.run();d.dismiss();display(lastStatus);}catch(Exception e){notice(e.getMessage()==null?"Zkontrolujte hodnoty":e.getMessage());}
+  }));d.show();
+ }
+ private void refreshOptics(){
+  editing=true;boolean pin=b("pinholeOn");filmAperture.setEnabled(!pin);
+  apLabel.setText(pin?"PINHOLE f/":"CLONA OBJEKTIVU f/");
+  if(pin)try{filmAperture.setText(String.format(cs,"%.3f",number("pinL","150")/number("pinD","0,3")));}catch(Exception e){filmAperture.setText("");}
+  else filmAperture.setText(s("f2","8"));
+  editing=false;
+ }
+ private void opticsDialog(){
+  LinearLayout l=dialogBody();CheckBox pin=check(l,"Dírková komora (pinhole)",b("pinholeOn"));
+  EditText n=field(l,"Clona objektivu f/ (libovolná kladná hodnota)",s("f2","8"),true);
+  l.addView(text("Logaritmická stupnice f/1 – f/4096",13));
+  SeekBar bar=new SeekBar(this);bar.setMax(1200);try{bar.setProgress((int)Math.max(0,Math.min(1200,Math.round(100*Math.log(ExposureMath.positive(str(n)))/Math.log(2)))));}catch(Exception ignored){}l.addView(bar);
+  bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onStartTrackingTouch(SeekBar s){}
+   public void onStopTrackingTouch(SeekBar s){}
+   public void onProgressChanged(SeekBar s,int progress,boolean from){if(from)n.setText(String.format(cs,"%.3f",Math.pow(2,progress/100.0)));}
+  });
+  EditText len=field(l,"Vzdálenost otvoru od filmu (mm)",s("pinL","150"),true);
+  EditText dia=field(l,"Průměr otvoru (mm)",s("pinD","0,3"),true);
+  l.addView(text("V režimu pinhole se výtah měchu a transmise objektivu neuplatňují. Clona = vzdálenost / průměr.",14));
+  settingsDialog("Optika",l,()->{
+   ExposureMath.positive(str(n));ExposureMath.positive(str(len));ExposureMath.positive(str(dia));
+   prefs.edit().putBoolean("pinholeOn",pin.isChecked()).putString("f2",str(n)).putString("pinL",str(len)).putString("pinD",str(dia)).apply();refreshOptics();
+  });
+ }
+ private void correctionsDialog(){
+  LinearLayout l=dialogBody();
+  CheckBox bell=check(l,"Výtah měchu (pouze objektiv)",b("bellOn"));
+  EditText f=field(l,"Ohnisko (mm)",s("focal","250"),true),d=field(l,"Výtah (mm)",s("draw","250"),true);
+  CheckBox filters=check(l,"Filtry",b("filtersOn"));
+  EditText filter=multi(l,"Více filtrů: ND:0,6; EV:1; X:2 (násobek)",s("filters",""));
+  CheckBox trans=check(l,"Ztráty objektivu",b("transOn")),tstop=check(l,"Použít T-stop místo propustnosti",b("tstopOn"));
+  EditText tr=field(l,"Propustnost (%)",s("trans","100"),true),tn=field(l,"T-stop při pracovní cloně",s("tNumber",s("f2","8")),true);
+  CheckBox edge=check(l,"Pinhole – korekce okrajové expozice (cos⁴)",b("edgeOn"));
+  EditText angle=field(l,"Úhel od optické osy (°)",s("edgeAngle","0"),true);
+  l.addView(text("Pouze přibližná lokální korekce; prodloužení může přeexponovat střed. Nevyrovná vinětaci.",13));
+  CheckBox manual=check(l,"Vlastní korekce EV",b("manualOn"));EditText ev=field(l,"Korekce (+ prodlouží čas)",s("manualCorrection","0"),true);
+  CheckBox recip=check(l,"Schwarzschildův jev / reciprocita",b("recipOn")),table=check(l,"Použít individuální křivku místo exponentu",b("curveOn"));
+  EditText p=field(l,"Exponent (≥ 1)",s("exponent","1"),true),ref=field(l,"Referenční čas (s)",s("threshold","1"),true);
+  EditText curve=multi(l,"Křivka: jeden pár za řádek, nominální;korigovaný čas (s). Mimo rozsah bez extrapolace.",s("curve",""));
+  settingsDialog("Expoziční korekce",l,()->{
+   if(bell.isChecked()){ExposureMath.positive(str(f));ExposureMath.positive(str(d));}
+   if(filters.isChecked())ExposureMath.filterFactor(str(filter));
+   if(trans.isChecked()){
+    if(tstop.isChecked())ExposureMath.positive(str(tn));
+    else if(ExposureMath.positive(str(tr))>100)throw new IllegalArgumentException("Propustnost nejvýše 100 %");
+   }
+   if(edge.isChecked()&&(val(angle)<0||val(angle)>=90))throw new IllegalArgumentException("Úhel musí být 0 až méně než 90°");
+   if(manual.isChecked())val(ev);
+   if(recip.isChecked()){
+    if(table.isChecked()){
+     String first=str(curve).split("\\r?\\n")[0].split(";")[0];ExposureMath.curveTime(ExposureMath.positive(first),str(curve));
+    }else ExposureMath.correct(1,val(p),ExposureMath.positive(str(ref)));
+   }
+   prefs.edit().putBoolean("bellOn",bell.isChecked()).putString("focal",str(f)).putString("draw",str(d))
+    .putBoolean("filtersOn",filters.isChecked()).putString("filters",str(filter))
+    .putBoolean("transOn",trans.isChecked()).putBoolean("tstopOn",tstop.isChecked()).putString("trans",str(tr)).putString("tNumber",str(tn))
+    .putBoolean("edgeOn",edge.isChecked()).putString("edgeAngle",str(angle)).putBoolean("manualOn",manual.isChecked()).putString("manualCorrection",str(ev))
+    .putBoolean("recipOn",recip.isChecked()).putBoolean("curveOn",table.isChecked()).putString("exponent",str(p)).putString("threshold",str(ref)).putString("curve",str(curve)).apply();
+  });
+ }
+ private ExposureMath.Options options(){
+  ExposureMath.Options o=new ExposureMath.Options();o.iso=ExposureMath.positive(str(filmIso));
+  o.pinhole=b("pinholeOn");
+  if(o.pinhole){o.length=number("pinL","150");o.diameter=number("pinD","0,3");}else o.aperture=ExposureMath.positive(str(filmAperture));
+  o.bell=b("bellOn");if(o.bell&&!o.pinhole){o.focal=number("focal","250");o.draw=number("draw","250");}
+  o.filters=b("filtersOn");o.filterText=s("filters","");
+  o.transmission=b("transOn");o.tstop=b("tstopOn");if(o.transmission&&!o.pinhole){if(o.tstop)o.tNumber=number("tNumber","8");else o.trans=number("trans","100");}
+  o.edge=b("edgeOn");if(o.edge&&o.pinhole)o.angle=number("edgeAngle","0");
+  o.manual=b("manualOn");if(o.manual)o.ev=number("manualCorrection","0");
+  o.reciprocity=b("recipOn");o.table=b("curveOn");o.curve=s("curve","");
+  if(o.reciprocity&&!o.table){o.exponent=number("exponent","1");o.ref=number("threshold","1");}
+  return o;
+ }
+ private void manualDialog(){
+  LinearLayout l=dialogBody();
+  EditText ev=field(l,"Ruční EV100",String.format(cs,"%.3f",Double.isFinite(effectiveEV())?effectiveEV():manualEV),true);
+  l.addView(text("Nebo přepočet z externího expozimetru:",14));
+  EditText i=field(l,"Referenční ISO","100",true),n=field(l,"Referenční clona f/","8",true),t=field(l,"Referenční čas (s nebo 1/125)","1/125",false);
+  button(l,"Přepočítat na EV100",()->{try{ev.setText(String.format(java.util.Locale.US,"%.6f",ExposureMath.ev100(val(i),val(n),val(t))));}catch(Exception e){notice("Neplatné referenční hodnoty");}});
+  new AlertDialog.Builder(this).setTitle("Zdroj měření").setView(scroll(l)).setNeutralButton("Živé měření",(x,y)->{manualMode=false;locked=false;lockedEV=Double.NaN;display(lastStatus);open();}).setNegativeButton("Zrušit",null)
+  .setPositiveButton("Použít ručně",(x,y)->{
+   try{manualEV=val(ev);manualMode=true;locked=false;lockedEV=Double.NaN;display(lastStatus);}catch(Exception e){notice("Neplatné EV100");}
+  }).show();
+ }
+ private void profilesDialog(){
+  LinearLayout l=dialogBody();EditText name=field(l,"Název profilu",s("profileName","Vlastní emulze"),false);
+  l.addView(text("Profil ukládá ISO a model reciprocity. Optiku a ostatní korekce nemění.",14));
+  button(l,"Uložit aktuální profil",()->{
+   try{
+    String key=str(name);if(key.isEmpty())throw new IllegalArgumentException();
+    ExposureMath.positive(str(filmIso));
+    org.json.JSONObject j=new org.json.JSONObject();
+    j.put("iso",str(filmIso)).put("recip",b("recipOn")).put("table",b("curveOn")).put("p",s("exponent","1")).put("ref",s("threshold","1")).put("curve",s("curve",""));
+    prefs.edit().putString("profile2:"+key,j.toString()).putString("profileName",key).apply();notice("Profil uložen");
+   }catch(Exception e){notice("Neplatný profil");}
+  });
+  TreeSet<String> names=new TreeSet<>();
+  for(String k:prefs.getAll().keySet())if(k.startsWith("profile2:"))names.add(k.substring(9));else if(k.startsWith("profile:"))names.add(k.substring(8));
+  for(String key:names)button(l,"Načíst: "+key,()->{
+   try{
+    String json=prefs.getString("profile2:"+key,null);
+    String iso,p,r,c="";boolean recip,table=false;
+    if(json!=null){org.json.JSONObject j=new org.json.JSONObject(json);iso=j.getString("iso");recip=j.getBoolean("recip");table=j.getBoolean("table");p=j.getString("p");r=j.getString("ref");c=j.getString("curve");}
+    else{String[] a=s("profile:"+key,"").split("\\|",-1);iso=a[0];p=a[1];r=a[2];recip=ExposureMath.parse(p)>1;}
+    ExposureMath.positive(iso);
+    prefs.edit().putString("iso2",iso).putString("profileName",key).putBoolean("recipOn",recip).putBoolean("curveOn",table).putString("exponent",p).putString("threshold",r).putString("curve",c).apply();
+    filmIso.setText(iso);name.setText(key);display(lastStatus);notice("Profil načten");
+   }catch(Exception e){notice("Profil nelze načíst");}
+  });
+  new AlertDialog.Builder(this).setTitle("Fotografické materiály").setView(scroll(l)).setPositiveButton("Zavřít",null).show();
+ }
  @Override protected void onResume(){
   super.onResume();active=true;
   if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
-   requestPermissions(new String[]{Manifest.permission.CAMERA},REQUEST_CAMERA);
+   if(!b("cameraAsked")){prefs.edit().putBoolean("cameraAsked",true).apply();requestPermissions(new String[]{Manifest.permission.CAMERA},REQUEST_CAMERA);}
+   else display("Fotoaparát nepovolen – lze měřit ručně");
   }else if(preview.isAvailable())open();
   ui.removeCallbacks(watchdog);ui.post(watchdog);
  }
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
   super.onRequestPermissionsResult(r,p,g);
-  if(r==REQUEST_CAMERA){
-   if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)open();
-   else display("Přístup k fotoaparátu nebyl povolen");
-  }
+  if(r==REQUEST_CAMERA){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)open();else display("Fotoaparát nepovolen – lze měřit ručně");}
  }
  @Override protected void onPause(){active=false;ui.removeCallbacks(watchdog);close();super.onPause();}
+ @Override protected void onDestroy(){ui.removeCallbacks(tick);ui.removeCallbacks(watchdog);super.onDestroy();}
  private void close(){
   generation++;opening=false;
-  if(session!=null){session.close();session=null;}
-  if(device!=null){device.close();device=null;}
-  if(surface!=null){surface.release();surface=null;}
-  recent.clear();raw=Double.NaN;lastFrame=0;
-  display("Měření zastaveno");
+  if(session!=null){session.close();session=null;}if(device!=null){device.close();device=null;}if(surface!=null){surface.release();surface=null;}
+  recent.clear();raw=Double.NaN;lastFrame=0;display("Měření zastaveno");
  }
  private void open(){
   if(!active||opening||device!=null||!preview.isAvailable()||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return;
@@ -243,36 +391,47 @@ public class MeterActivity extends Activity {
   if(ae==null)info+=" • stabilita ověřena jen z hodnot";
   display(info);
  }
+
  private boolean fresh(){return active&&Double.isFinite(raw)&&lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<2500;}
+ private double effectiveEV(){return locked?lockedEV:manualMode?manualEV:fresh()?raw+offset:Double.NaN;}
+ private String formatTime(double t){
+  if(!Double.isFinite(t)||t<0)return "—";if(t==0)return "0 s";
+  if(t<1)return "1/"+String.format(cs,"%.2f",1/t)+" s";
+  if(t<60)return String.format(cs,"%.2f s",t);
+  if(t>9e15)return String.format(cs,"%.3g s",t);
+  long sec=Math.round(t),days=sec/86400,hours=sec%86400/3600;
+  return (days>0?days+" d ":"")+(days>0||hours>0?hours+" h ":"")+(sec%3600/60)+" min "+sec%60+" s";
+ }
+ private String factor(double x){return String.format(cs,"%.3g×",x);}
  private void display(String message){
-  if(reading==null)return;
-  boolean ok=fresh();
-  reading.setText(ok?String.format(cs,"%.2f EV100",raw+offset):"— EV100");
-  status.setText(message);
-  calibration.setText(String.format(cs,"Kalibrace: %+.2f EV • odražené světlo",offset));
-  double t=ok?liveTime():Double.NaN;
-  boolean valid=Double.isFinite(t)&&t>0;
-  exposure.setText(valid?formatTime(t):"—");
-  exposureDetail.setText(valid?"Čas pro nastavený film a objektiv":ok?"Zkontrolujte ISO filmu, clonu a korekce":"Čekám na platné měření světla");
-  use.setEnabled(ok&&valid);calibrate.setEnabled(ok);reset.setEnabled(cameraId!=null);
+  lastStatus=message;if(reading==null)return;
+  double ev=effectiveEV();
+  reading.setText(Double.isFinite(ev)?String.format(cs,"%.2f EV100 • %s",ev,locked?"ARETOVÁNO":manualMode?"RUČNĚ":"ŽIVĚ"):"— EV100");
+  status.setText(locked?"Měření aretováno":manualMode?"Externí nebo ruční měření":message);
+  lockButton.setText(locked?"Uvolnit":"Aretovat");lockButton.setEnabled(locked||Double.isFinite(ev));
+  current=null;
+  try{
+   if(!Double.isFinite(ev))throw new IllegalArgumentException("Čekám na platné měření světla");
+   current=ExposureMath.calculate(ev,options());
+   exposure.setText(formatTime(current.finalTime));
+   summary.setText("Základ: "+formatTime(current.basic)+"  •  lineární "+factor(current.total())+"\nMěch "+factor(current.bell)+" · filtry "+factor(current.filters)+" · transmise "+factor(current.transmission)+"\nOkraj "+factor(current.edge)+" · EV "+factor(current.manual)+" · reciprocita "+factor(current.reciprocity));
+  }catch(Exception e){exposure.setText("—");summary.setText(e.getMessage()==null?"Neplatné nastavení":e.getMessage());}
+  timerButton.setEnabled(timerEnd!=0||(current!=null&&current.finalTime<=31536000));timerButton.setText(timerEnd!=0?"Zastavit časovač":"Spustit časovač");
  }
  private void calibrationDialog(){
-  if(!fresh())return;
-  final double captured=raw;
-  EditText input=new EditText(this);
-  input.setSingleLine(true);input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-  input.setHint("např. 12,5");
-  input.setText(String.format(cs,"%.2f",captured+offset));
-  new AlertDialog.Builder(this).setTitle("Referenční EV100")
-   .setMessage(String.format(cs,"Telefon bez korekce: %.2f EV100. Zadejte údaj referenčního expozimetru pro stejnou scénu při ISO 100. Měření je v dialogu zachyceno.",captured))
-   .setView(input).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(d,w)->{
-    try{
-     double target=Double.parseDouble(input.getText().toString().trim().replace(',','.'));
-     double correction=target-captured;
-     if(!Double.isFinite(correction)||Math.abs(correction)>10)throw new IllegalArgumentException();
-     offset=correction;prefs.edit().putFloat("meterOffset:"+cameraId,(float)offset).apply();
-     display(status.getText().toString());
-    }catch(Exception e){Toast.makeText(this,"Neplatná kalibrace (max. ±10 EV)",Toast.LENGTH_LONG).show();}
-   }).show();
+  LinearLayout l=dialogBody();l.addView(text(String.format(cs,"Korekce telefonu: %+.2f EV",offset),14));
+  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+   button(l,"Povolit fotoaparát v nastavení Androidu",()->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))));
+  }
+  final double captured=fresh()?raw:Double.NaN;final String id=cameraId;
+  EditText target=field(l,"Referenční EV100 stejné scény",Double.isFinite(captured)?String.format(cs,"%.2f",captured+offset):"",true);
+  l.addView(text("Kalibrace vyžaduje ustálené živé měření stejné scény. Posun se ukládá pro konkrétní fotoaparát.",14));
+  new AlertDialog.Builder(this).setTitle("Kalibrace expozimetru").setView(scroll(l)).setNegativeButton("Zavřít",null)
+   .setNeutralButton("Vynulovat",(d,w)->{if(id!=null){offset=0;prefs.edit().remove("meterOffset:"+id).apply();display(lastStatus);}})
+   .setPositiveButton("Uložit",(d,w)->{try{
+    if(id==null||!Double.isFinite(captured))throw new IllegalArgumentException();
+    double correction=val(target)-captured;if(Math.abs(correction)>10)throw new IllegalArgumentException();
+    offset=correction;prefs.edit().putFloat("meterOffset:"+id,(float)offset).apply();display(lastStatus);
+   }catch(Exception e){notice("Kalibrace vyžaduje platné živé měření a posun do ±10 EV");}}).show();
  }
 }
