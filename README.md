@@ -1,6 +1,5 @@
-# AI Chess Mentor 0.6 Native
-
-Android: DroidFish + Stockfish 16.1 (NNUE) + Mentor. This repository is a build staging area; the original source archive retains its upstream license and notices.
-
-## Build
-Publish a GitHub release tagged `source-0.6` with the original asset `AI_Chess_Mentor_0.6_GitHub_Actions.zip`. The build workflow verifies the archive checksum, builds the native APK and validates the signature, Stockfish ELF binaries and NNUE hashes. Download the resulting artifact under Actions. The APK is debug-signed; no private keys or credentials should be uploaded. Android device runtime tests remain necessary.
+# LOW ISO 1.0.0
+Offline Android kalkulačka pro nízkocitlivé fotografické materiály. Android 6+.
+Výpočet: t = t1 × ISO1/ISO2 × (N2/N1)^2 × 2^EV × (výtah/ohnisko)^2.
+Volitelná empirická korekce reciprocity: t_corr = t_ref × (t/t_ref)^p pro t > t_ref. Hodnoty p a t_ref jsou uživatelské, nikoli odvozené z ISO. Bez korekce nastavte p=1. Časovač je určen pro otevřenou aplikaci, bez záruky upozornění na pozadí. Profily i poslední hodnoty jsou lokální.
+GitHub Actions sestaví debug APK. Pro stabilní aktualizace je potřeba trvalý podpisový klíč; automatický debug podpis není distribuční podpis.
