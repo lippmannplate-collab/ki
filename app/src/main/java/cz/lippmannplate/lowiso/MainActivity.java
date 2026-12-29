@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
   scroll.addView(root); setContentView(scroll);
   if(Build.VERSION.SDK_INT>=35) root.setOnApplyWindowInsetsListener((v,i)->{ android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()); v.setPadding(dp(20)+a.left,dp(20)+a.top,dp(20)+a.right,dp(20)+a.bottom); return i; });
   title("LOW ISO",32); title("Expoziční kalkulátor",16);
+  button("Změřit světlo fotoaparátem",()->startActivityForResult(new Intent(this,MeterActivity.class),101));
   title("NAMĚŘENÁ EXPOZICE",20);
   iso1=field("ISO expozimetru","100","iso1");
   t1=field("Čas v sekundách (např. 1/125)","1/125","t1");
@@ -97,6 +98,17 @@ public class MainActivity extends Activity {
   long saved=prefs.getLong("timerEnd",0);
   if(saved>SystemClock.elapsedRealtime()) {end=saved;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);tick.run();}
   else prefs.edit().remove("timerEnd").apply();
+ }
+ @Override protected void onActivityResult(int request,int code,Intent data){
+  super.onActivityResult(request,code,data);
+  if(request==101 && code==RESULT_OK && data!=null){
+   double ev=data.getDoubleExtra("ev100",Double.NaN);
+   double t=64.0/Math.pow(2,ev);
+   if(Double.isFinite(t)&&t>0){
+    iso1.setText("100"); f1.setText("8"); t1.setText(Double.toString(t)); calculate();
+    toast("Měření přeneseno do kalkulátoru");
+   }
+  }
  }
  int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  TextView title(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(Color.WHITE);v.setPadding(0,dp(12),0,dp(5));root.addView(v);return v;}
